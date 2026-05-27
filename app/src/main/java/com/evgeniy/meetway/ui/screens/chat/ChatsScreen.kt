@@ -32,6 +32,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -95,6 +96,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URL
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -522,6 +524,59 @@ fun MessageBubbleComposable(
         }
     }
 
+    // ─── Загрузка фото внутри компонента (iOS: loadPhoto внутри MessageItemView) ──────
+    val internalPhotoBitmap by produceState<Bitmap?>(null, message.imageUrl, message.id) {
+        if (message.hasPhoto && message.imageUrl.isNotEmpty()) {
+            val url = message.imageUrl
+            val photoUuid = extractUUIDFromUrl(url)
+            val userId = extractUserIdFromUrl(url)
+            value = withContext(Dispatchers.IO) {
+                try {
+                    if (photoUuid != null && userId != null) {
+                        ObjectStorageService.downloadImage(photoUUID = photoUuid, userId = userId).getOrNull()
+                    } else {
+                        // Fallback: прямой URL
+                        val connection = java.net.URL(url).openConnection()
+                        connection.connect()
+                        val inputStream = connection.getInputStream()
+                        val bmp = BitmapFactory.decodeStream(inputStream)
+                        inputStream.close()
+                        bmp
+                    }
+                } catch (_: Exception) { null }
+            }
+        }
+    }
+
+    // ─── Загрузка видео-превью внутри компонента ──────
+    val internalVideoThumbnail by produceState<Bitmap?>(null, message.videoUrl, message.id) {
+        if (message.hasVideo && message.videoUrl.isNotEmpty()) {
+            val uuid = extractUUIDFromUrl(message.videoUrl)
+            val userId = extractUserIdFromUrl(message.videoUrl)
+            if (uuid != null && userId != null) {
+                val file = withContext(Dispatchers.IO) {
+                    ObjectStorageService.downloadVideo(videoUUID = uuid, userId = userId).getOrNull()
+                }
+                if (file != null) {
+                    value = withContext(Dispatchers.IO) {
+                        try {
+                            val retriever = MediaMetadataRetriever()
+                            retriever.setDataSource(file.absolutePath)
+                            val frame = retriever.frameAtTime
+                            retriever.release()
+                            frame
+                        } catch (_: Exception) { null }
+                    }
+                }
+            }
+        }
+    }
+
+    // Используем внешнее состояние если передано, иначе внутреннее
+    val effectivePhotoBitmap = photoBitmap ?: internalPhotoBitmap
+    val effectiveVideoThumbnail = videoThumbnail ?: internalVideoThumbnail
+    val effectiveIsVideoLoading = isVideoLoading || (message.hasVideo && internalVideoThumbnail == null)
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = alignment
@@ -561,8 +616,8 @@ fun MessageBubbleComposable(
                         videoDuration = message.videoDuration,
                         isPlaying = isVideoPlaying,
                         isExpanded = isVideoExpanded,
-                        thumbnail = videoThumbnail,
-                        isLoading = isVideoLoading,
+                        thumbnail = effectiveVideoThumbnail,
+                        isLoading = effectiveIsVideoLoading,
                         hasError = false,
                         errorMsg = "",
                         onPlay = onVideoToggle,
@@ -584,8 +639,8 @@ fun MessageBubbleComposable(
                         videoDuration = message.videoDuration,
                         isPlaying = isVideoPlaying,
                         isExpanded = isVideoExpanded,
-                        thumbnail = videoThumbnail,
-                        isLoading = isVideoLoading,
+                        thumbnail = effectiveVideoThumbnail,
+                        isLoading = effectiveIsVideoLoading,
                         hasError = false,
                         errorMsg = "",
                         onPlay = onVideoToggle,
@@ -597,7 +652,7 @@ fun MessageBubbleComposable(
                 // iOS: photo+audio+text (all three)
                 else if (message.hasAllThree) {
                     PhotoMessageContent(
-                        photoBitmap = photoBitmap,
+                        photoBitmap = effectivePhotoBitmap,
                         onClick = onPhotoClick,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -617,7 +672,7 @@ fun MessageBubbleComposable(
                 // iOS: photo+audio (no text)
                 else if (message.hasPhotoAndAudio) {
                     PhotoMessageContent(
-                        photoBitmap = photoBitmap,
+                        photoBitmap = effectivePhotoBitmap,
                         onClick = onPhotoClick,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -631,7 +686,7 @@ fun MessageBubbleComposable(
                 // iOS: photo+text
                 else if (message.hasPhoto && message.hasCustomText) {
                     PhotoMessageContent(
-                        photoBitmap = photoBitmap,
+                        photoBitmap = effectivePhotoBitmap,
                         onClick = onPhotoClick,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -647,7 +702,7 @@ fun MessageBubbleComposable(
                 // iOS: photo only
                 else if (message.hasPhoto) {
                     PhotoMessageContent(
-                        photoBitmap = photoBitmap,
+                        photoBitmap = effectivePhotoBitmap,
                         onClick = onPhotoClick,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1258,18 +1313,31 @@ private fun getCacheKeyForMessage(messageId: String, mediaUrl: String): String {
 /**
  * Извлечение userId из URL вида:
  * https://storage.yandexcloud.net/baket-ivaaro/users/1497243782/DE049160-707A-4E5E-ACFE-58A67442F59B.jpg
+ * iOS аналог: split по "/", найти "users", взять следующий компонент (любые символы)
  */
 private fun extractUserIdFromUrl(url: String): String? {
-    val pattern = Regex("/users/(\\d+)/")
-    return pattern.find(url)?.groupValues?.getOrNull(1)
+    val components = url.split("/")
+    for (i in components.indices) {
+        if (components[i] == "users" && i + 1 < components.size) {
+            return components[i + 1]
+        }
+    }
+    return null
 }
 
 /**
  * Извлечение UUID файла из URL (работает для .jpg, .jpeg, .png, .gif, .mp4, .m4a, .mov)
+ * iOS аналог: lastPathComponent, затем удаление расширения
  */
 private fun extractUUIDFromUrl(url: String): String? {
-    val pattern = Regex("/([^/]+)\\.(jpg|jpeg|png|gif|mp4|m4a|mov)$")
-    return pattern.find(url)?.groupValues?.getOrNull(1)
+    // iOS: URL(string:)?.lastPathComponent
+    val lastComponent = url.split("/").lastOrNull() ?: return null
+    // Убираем расширение: find last '.' before query params
+    val dotIndex = lastComponent.lastIndexOf('.')
+    if (dotIndex > 0) {
+        return lastComponent.substring(0, dotIndex)
+    }
+    return lastComponent
 }
 
 private fun saveVideoToGallery(context: Context, videoUrl: String, onResult: (Boolean, String?) -> Unit) {
@@ -1356,11 +1424,6 @@ fun ChatsScreen(
     var recordedVideoThumbnail by remember { mutableStateOf<Bitmap?>(null) }
     var recordedVideoDuration by remember { mutableDoubleStateOf(0.0) }
 
-    // Состояния для кэшированных фото сообщений
-    val loadedPhotos = remember { mutableStateMapOf<String, Bitmap>() }
-    val loadingPhotos = remember { mutableStateMapOf<String, Boolean>() }
-    val videoThumbnails = remember { mutableStateMapOf<String, Bitmap>() }
-    val videoLoading = remember { mutableStateMapOf<String, Boolean>() }
     val videoPlayingStates = remember { mutableStateMapOf<String, Boolean>() }
     val videoExpandedStates = remember { mutableStateMapOf<String, Boolean>() }
 
@@ -1518,42 +1581,8 @@ fun ChatsScreen(
                             key = { it.id }
                         ) { msg ->
                             val isMine = msg.senderId == currentUserId
-                            val photoBitmap = loadedPhotos[msg.id]
-                            val isPhotoLoading = loadingPhotos[msg.id] ?: false
                             val isVideoPlay = videoPlayingStates[msg.id] ?: false
                             val isVideoExpand = videoExpandedStates[msg.id] ?: false
-                            val vidThumb = videoThumbnails[msg.id]
-                            val isVidLoading = videoLoading[msg.id] ?: false
-
-                            // Загрузка фото через ObjectStorageService (iOS: checkCacheForPhoto)
-                            if (msg.hasPhoto && photoBitmap == null && !isPhotoLoading) {
-                                LaunchedEffect(msg.id, msg.imageUrl) {
-                                    loadingPhotos[msg.id] = true
-                                    if (msg.imageUrl.isNotEmpty()) {
-                                        val photoUuid = extractUUIDFromUrl(msg.imageUrl)
-                                        val userId = extractUserIdFromUrl(msg.imageUrl)
-                                        if (photoUuid != null && userId != null) {
-                                            val bitmap = withContext(Dispatchers.IO) {
-                                                ObjectStorageService.downloadImage(photoUUID = photoUuid, userId = userId).getOrNull()
-                                            }
-                                            if (bitmap != null) loadedPhotos[msg.id] = bitmap
-                                        }
-                                    }
-                                    loadingPhotos[msg.id] = false
-                                }
-                            }
-
-                            // Загрузка превью видео (iOS: generateVideoThumbnail)
-                            if (msg.hasVideo && vidThumb == null && !isVidLoading) {
-                                LaunchedEffect(msg.id, msg.videoUrl) {
-                                    videoLoading[msg.id] = true
-                                    // Заглушка превью
-                                    videoThumbnails[msg.id] = Bitmap.createBitmap(180, 180, Bitmap.Config.ARGB_8888).apply {
-                                        eraseColor(android.graphics.Color.DKGRAY)
-                                    }
-                                    videoLoading[msg.id] = false
-                                }
-                            }
 
                             MessageBubbleComposable(
                                 message = msg,
@@ -1567,19 +1596,15 @@ fun ChatsScreen(
                                 onLongPress = {
                                     showReactionPickerForId = msg.id
                                 },
-                                onPhotoClick = {
-                                    if (photoBitmap != null) {
-                                        showFullScreenPhotoBitmap = photoBitmap
-                                    }
-                                },
+                                onPhotoClick = { /* handled by MessageBubbleComposable internally */ },
                                 onVideoToggle = {
                                     val current = videoExpandedStates[msg.id] ?: false
                                     videoExpandedStates[msg.id] = !current
                                     videoPlayingStates[msg.id] = !current
                                 },
-                                photoBitmap = photoBitmap,
-                                videoThumbnail = vidThumb,
-                                isVideoLoading = isVidLoading,
+                                photoBitmap = null,
+                                videoThumbnail = null,
+                                isVideoLoading = false,
                                 isVideoPlaying = isVideoPlay,
                                 isVideoExpanded = isVideoExpand
                             )
@@ -1647,7 +1672,11 @@ fun ChatsScreen(
                     currentReaction = myReaction,
                     hasVideo = msgForPicker?.hasVideo == true,
                     onReactionSelected = { reaction ->
-                        chatViewModel.sendMessage("реакция: $reaction", Chats.MessageType.SYSTEM)
+                        val msgId = showReactionPickerForId
+                        if (msgId != null) {
+                            val chatId = chatViewModel.currentChatId.value
+                            chatViewModel.reactToMessage(chatId, msgId, reaction)
+                        }
                         showReactionPickerForId = null
                     },
                     onDismiss = { showReactionPickerForId = null },

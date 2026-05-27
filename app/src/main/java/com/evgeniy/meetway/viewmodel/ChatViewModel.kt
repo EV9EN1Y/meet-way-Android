@@ -358,6 +358,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ═══════════════════════════════════════════════════════════
+    // РЕАКЦИИ (iOS: addReactionToEncryptedMessage)
+    // ═══════════════════════════════════════════════════════════
+
+    fun reactToMessage(chatId: String, messageId: String, reaction: String) {
+        viewModelScope.launch {
+            try {
+                Log.i(TAG, "=== 🔍 reactToMessage ===")
+                Log.i(TAG, "📤 Отправка реакции: chatId=$chatId, messageId=$messageId, reaction=$reaction")
+
+                val result = CloudFunctionService.reactToMessage(
+                    chatId = chatId,
+                    messageId = messageId,
+                    reaction = reaction
+                )
+
+                if (result.isSuccess) {
+                    Log.i(TAG, "✅ Реакция отправлена")
+                    val myUid = SecureStorage.getMyId() ?: ""
+                    val updatedMessages = _currentMessages.value.map { msg ->
+                        if (msg.id == messageId) {
+                            val newReactions = msg.reactions.toMutableMap()
+                            newReactions[myUid] = reaction
+                            msg.copy(reactions = newReactions)
+                        } else msg
+                    }
+                    _currentMessages.value = updatedMessages
+
+                    val preloaded = _preloadedMessages.value.toMutableMap()
+                    preloaded[chatId] = updatedMessages
+                    _preloadedMessages.value = preloaded
+                } else {
+                    Log.e(TAG, "❌ Ошибка отправки реакции: ${result.exceptionOrNull()?.message}")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "❌ reactToMessage exception: ${e.message}")
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════
     // ПРЕВЬЮ ЧАТОВ + ИНФО ПОЛЬЗОВАТЕЛЕЙ
     // iOS аналог: loadPreviewForAllChats, loadUserInfoForChat
     // ═══════════════════════════════════════════════════════════
