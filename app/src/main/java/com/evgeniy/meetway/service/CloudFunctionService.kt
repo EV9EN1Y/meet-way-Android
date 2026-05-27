@@ -924,15 +924,18 @@ object CloudFunctionService {
             Log.e(TAG, "❌ sendMessage: Нет JWT")
             return Result.failure(Exception("No JWT"))
         }
+        // iOS: запрос как в sendEncryptedMessageToChat — без chatId в теле
+        // iOS: text = encrypted, pushText = original, isEncrypted = true
         val params = mutableMapOf<String, Any>(
             "action" to "sendMessage",
-            "chatId" to chatId,
             "receiverId" to receiverId,
-            "text" to text,
+            // iOS: отправляем зашифрованный текст как "text", оригинал как "pushText"
+            "text" to if (encryptedText.isNotEmpty()) encryptedText else text,
+            "pushText" to text,
+            "isEncrypted" to (encryptedText.isNotEmpty()),
             "jwt" to jwt
         )
         senderId?.let { params["senderId"] = it }
-        if (encryptedText.isNotEmpty()) params["encryptedText"] = encryptedText
         imageUrl?.let { params["photo_url"] = it }
         audioUrl?.let { params["voice_url"] = it }
         videoUrl?.let { params["video_url"] = it }

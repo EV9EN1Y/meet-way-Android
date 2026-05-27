@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.evgeniy.meetway.data.local.SecureStorage
 import com.evgeniy.meetway.data.model.Chat
 import com.evgeniy.meetway.data.model.Chats
 import com.evgeniy.meetway.service.ObjectStorageService
@@ -86,8 +87,7 @@ fun ListAllMyChatsScreen(
     val preloadedMessages by chatViewModel.preloadedMessages.collectAsState()
     val isLoadingMessages by chatViewModel.isLoadingMessages.collectAsState()
 
-    val myUserId = context.getSharedPreferences("meetway_prefs", Context.MODE_PRIVATE)
-        .getString("myID", "") ?: ""
+        val myUserId = SecureStorage.getMyId() ?: ""
 
     // ═══ Biometric Auth State (iOS: authenticateUser) ═══════
     var isBiometricAuthenticated by remember { mutableStateOf(false) }

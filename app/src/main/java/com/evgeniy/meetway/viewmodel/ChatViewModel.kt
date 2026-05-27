@@ -9,11 +9,9 @@ import com.evgeniy.meetway.data.local.SecureStorage
 import com.evgeniy.meetway.data.model.Chat
 import com.evgeniy.meetway.data.model.ChatWithPreview
 import com.evgeniy.meetway.data.model.Chats
-import com.evgeniy.meetway.data.remote.ApiService
+import com.evgeniy.meetway.service.CloudFunctionService
 import com.evgeniy.meetway.service.FirebaseService
 import com.evgeniy.meetway.util.EncryptionUtil
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,9 +67,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    private val api = ApiService.create()
-    private val gson = Gson()
-
     // ═══════════════════════════════════════════════════════════
     // ЗАГРУЗКА ЧАТОВ
     // iOS аналог: loadChats() с retry + fallback polling
@@ -81,30 +76,36 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _isLoadingChats.value = true
         viewModelScope.launch {
             try {
-                val jwt = SecureStorage.getJwt()
-                val uid = SecureStorage.getValue("yandexId") ?: ""
-                if (uid.isEmpty()) {
-                    Log.w("ChatViewModel", "⚠️ Нет yandexId для загрузки чатов")
-                    _chats.value = emptyList()
-                    _isLoadingChats.value = false
-                    return@launch
+                val uid = SecureStorage.getMyId() ?: ""
+                Log.i(TAG, "=== 🔍 loadChats ===")
+                Log.i(TAG, "📱 Загрузка чатов для UID: $uid")
+
+                // 🔥 Сначала пробуем getUserChatsWithPreview
+                var result = CloudFunctionService.getUserChatsWithPreview()
+                var chatsData = result.getOrNull() ?: emptyList<Map<String, Any>>()
+                Log.i(TAG, "📥 getUserChatsWithPreview: ${chatsData.size} чатов")
+                
+                // Если пусто — пробуем getUserChats (iOS использует этот)
+                if (chatsData.isEmpty()) {
+                    Log.w(TAG, "⚠️ getUserChatsWithPreview пустой, пробуем getUserChats")
+                    result = CloudFunctionService.getUserChats()
+                    chatsData = result.getOrNull() ?: emptyList()
+                    Log.i(TAG, "📥 getUserChats: ${chatsData.size} чатов")
                 }
-
-                Log.i("ChatViewModel", "=== 🔍 loadChats ===")
-                Log.i("ChatViewModel", "📱 Загрузка чатов для UID: $uid")
-
-                val response = api.loadChats(mutableMapOf<String, Any>(
-                    "action" to "getUserChats",
-                    "yandexId" to uid,
-                    "jwt" to (jwt ?: "")
-                ))
-
-                val chatsData = (response["chats"] as? List<Map<String, @JvmSuppressWildcards Any>>) ?: emptyList()
-                Log.i("ChatViewModel", "📥 Ответ: ${chatsData.size} чатов")
+                
+                // 🔥 Если не пусто — логируем первый объект для диагностики
+                if (chatsData.isNotEmpty()) {
+                    Log.i(TAG, "📦 Первый чат (raw): ${chatsData.first()}")
+                    Log.i(TAG, "🔑 Ключи первого чата: ${chatsData.first().keys}")
+                } else {
+                    Log.e(TAG, "❌ Оба метода вернули пустой список")
+                    Log.e(TAG, "❌ result.isFailure=${result.isFailure}, error=${result.exceptionOrNull()?.message}")
+                }
 
                 // Парсим ответ
                 val chatsList = parseChatsResponse(chatsData)
                 _chats.value = chatsList
+                Log.i(TAG, "✅ Распарсено чатов: ${chatsList.size}")
 
                 // Загружаем превью сообщений и инфу пользователей
                 chatsList.forEach { chat ->
@@ -118,8 +119,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _error.value = "Ошибка загрузки чатов: ${e.message}"
                 // Fallback демо-данные
                 _chats.value = listOf(
-                    Chat("chat1", listOf("user1", "user2"), "Привет!", 1000, "user2", 2),
-                    Chat("chat2", listOf("user1", "user3"), "Новое сообщение", 900, "user3", 0)
+                    Chat("chat1", listOf("user1", "user2"), "Привет!", 1000, "user2", 2, "user2"),
+                    Chat("chat2", listOf("user1", "user3"), "Новое сообщение", 900, "user3", 0, "user3")
                 )
             }
             _isLoadingChats.value = false
@@ -127,18 +128,52 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun parseChatsResponse(response: List<Map<String, Any>>): List<Chat> {
+    private fun parseChatsResponse(response: List<Map<String, Any>>, myUserId: String = ""): List<Chat> {
         return response.mapNotNull { item ->
             try {
+                // iOS инициализатор Chat(fromYandexData:) использует:
+                // data["id"] as? String — не chatId!
+                // data["timestamp"] as? String — ISO8601, не Number!
+                val id = item["id"] as? String ?: return@mapNotNull null
+                val participants = (item["participants"] as? List<String>) ?: emptyList()
+                val lastMessage = item["lastMessage"] as? String ?: ""
+                val timestampStr = item["timestamp"] as? String
+                
+                // iOS парсит ISO8601 дату, мы конвертируем в Unix timestamp для совместимости
+                val timestamp = if (timestampStr != null) {
+                    try {
+                        // Пробуем ISO8601 парсинг
+                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+                        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        sdf.parse(timestampStr.replace(Regex("\\.\\d+"), "").replace("Z", ""))?.time ?: 0L
+                    } catch (_: Exception) {
+                        (item["timestamp"] as? Number)?.toLong() ?: 0L
+                    }
+                } else {
+                    (item["timestamp"] as? Number)?.toLong() ?: 0L
+                }
+                
+                // iOS: определяем otherUserId
+                val uid = if (myUserId.isNotEmpty()) myUserId else SecureStorage.getMyId() ?: ""
+                val otherUserId = if (participants.size == 1) {
+                    participants[0]
+                } else {
+                    participants.firstOrNull { it != uid } ?: participants.firstOrNull() ?: ""
+                }
+
                 Chat(
-                    id = item["chatId"] as? String ?: return@mapNotNull null,
-                    participants = (item["participants"] as? List<String>) ?: emptyList(),
-                    lastMessage = item["lastMessage"] as? String ?: "",
-                    lastMessageTime = (item["lastMessageTime"] as? Number)?.toLong() ?: 0L,
-                    lastMessageSender = item["lastMessageSender"] as? String ?: "",
-                    unreadCount = (item["unreadCount"] as? Number)?.toInt() ?: 0
+                    id = id,
+                    participants = participants,
+                    lastMessage = lastMessage,
+                    lastMessageTime = timestamp,
+                    lastMessageSender = otherUserId,
+                    unreadCount = 0,
+                    otherUserId = otherUserId
                 )
-            } catch (_: Exception) { null }
+            } catch (e: Exception) {
+                Log.e("ChatViewModel", "❌ parseChatsResponse error: ${e.message}")
+                null
+            }
         }
     }
 
@@ -163,19 +198,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
-                val jwt = SecureStorage.getJwt()
-                val response = api.loadMessages(mutableMapOf<String, Any>(
-                    "action" to "loadMessages",
-                    "chatId" to chatId,
-                    "jwt" to (jwt ?: "")
-                ))
+                Log.i(TAG, "=== 🔍 loadMessages ===")
+                Log.i(TAG, "📱 Загрузка сообщений для chatId: $chatId")
 
-                val messagesData = (response["messages"] as? List<Map<String, @JvmSuppressWildcards Any>>) ?: emptyList()
+                val result = CloudFunctionService.getMessages(chatId, limit = 50, offset = 0)
+                val messagesData = result.getOrNull() ?: emptyList<Map<String, Any>>()
                 val messages = parseMessagesResponse(messagesData, chatId)
-                _currentMessages.value = messages
+
+                // iOS: расшифровка сообщений после получения (как в getEncryptedMessages)
+                val myUid = SecureStorage.getMyId() ?: ""
+                val otherUserId = _currentOtherUserId.value
+                val decryptedMessages = if (myUid.isNotEmpty() && otherUserId.isNotEmpty()) {
+                    decryptMessages(messages, myUid, otherUserId)
+                } else messages
+
+                _currentMessages.value = decryptedMessages
 
                 val preloaded = _preloadedMessages.value.toMutableMap()
-                preloaded[chatId] = messages
+                preloaded[chatId] = decryptedMessages
                 _preloadedMessages.value = preloaded
             } catch (e: Exception) {
                 _error.value = "Ошибка загрузки сообщений: ${e.message}"
@@ -200,21 +240,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     "audio" -> Chats.MessageType.AUDIO
                     else -> Chats.MessageType.TEXT
                 }
+
+                // iOS: timestamp приходит как ISO8601 String
+                val timestampStr = item["timestamp"] as? String
+                val timestamp = if (timestampStr != null) {
+                    try {
+                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+                        sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        sdf.parse(timestampStr.replace(Regex("\\.\\d+"), "").replace("Z", ""))?.time ?: 0L
+                    } catch (_: Exception) {
+                        (item["timestamp"] as? Number)?.toLong() ?: 0L
+                    }
+                } else {
+                    (item["timestamp"] as? Number)?.toLong() ?: 0L
+                }
+
+                // iOS: isEncrypted — флаг шифрования
+                val isEncrypted = item["isEncrypted"] as? Boolean ?: false
+
+                // iOS: reactions — [String: String]
+                val reactions = item["reactions"] as? Map<String, String> ?: emptyMap()
+
                 Chats.Message(
                     id = item["id"] as? String ?: return@mapNotNull null,
                     chatId = chatId,
                     senderId = item["senderId"] as? String ?: "",
                     text = item["text"] as? String ?: "",
                     encryptedText = item["encryptedText"] as? String ?: "",
-                    timestamp = (item["timestamp"] as? Number)?.toLong() ?: 0L,
+                    timestamp = timestamp,
                     type = type,
-                    imageUrl = item["imageUrl"] as? String ?: "",
-                    videoUrl = item["videoUrl"] as? String ?: "",
-                    voiceUrl = item["voiceUrl"] as? String ?: "",
+                    // iOS использует photo_url, voice_url, video_url, sticker_url
+                    imageUrl = item["photo_url"] as? String ?: item["imageUrl"] as? String ?: "",
+                    videoUrl = item["video_url"] as? String ?: item["videoUrl"] as? String ?: "",
+                    voiceUrl = item["voice_url"] as? String ?: item["voiceUrl"] as? String ?: "",
+                    stickerUrl = item["sticker_url"] as? String ?: item["stickerUrl"] as? String ?: "",
                     audioDuration = (item["audioDuration"] as? Number)?.toDouble() ?: 0.0,
                     videoDuration = (item["videoDuration"] as? Number)?.toDouble() ?: 0.0,
                     isRead = item["isRead"] as? Boolean ?: false,
-                    reactions = emptyMap()
+                    reactions = reactions,
+                    isEncrypted = isEncrypted
                 )
             } catch (_: Exception) { null }
         }
@@ -230,7 +294,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     voiceUrl: String? = null, stickerUrl: String? = null) {
         val chatId = _currentChatId.value
         val otherUserId = _currentOtherUserId.value
-        val myUid = "user1" // TODO: реальный UID из SecureStorage
+        val myUid = SecureStorage.getMyId() ?: ""
         if (chatId.isEmpty()) return
 
         viewModelScope.launch {
@@ -260,26 +324,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _newMessageForScroll.value = true
                 _newMessageId.value = msgId
 
-                // 3. Отправляем на сервер (iOS формат: text=encrypted, pushText=plain, isEncrypted=true)
-                val jwt = SecureStorage.getJwt()
-                val requestBody = mutableMapOf<String, Any>(
-                    "action" to "sendMessage",
-                    "receiverId" to otherUserId,
-                    "text" to encryptedText,
-                    "pushText" to text,
-                    "isEncrypted" to (encryptedText.isNotEmpty()),
-                    "jwt" to (jwt ?: "")
+                // 3. Отправляем на сервер через CloudFunctionService (iOS: sendEncryptedMessageToChat)
+                Log.i(TAG, "📤 CloudFunctionService.sendMessage: chatId=$chatId, receiverId=$otherUserId")
+                Log.i(TAG, "📤 text.length=${text.length}, encryptedText.length=${encryptedText.length}, hasImage=${photoUrl != null}")
+
+                val sendResult = CloudFunctionService.sendMessage(
+                    chatId = chatId,
+                    receiverId = otherUserId,
+                    text = text,
+                    encryptedText = encryptedText,
+                    imageUrl = photoUrl,
+                    audioUrl = voiceUrl,
+                    videoUrl = videoUrl,
+                    stickerUrl = stickerUrl
                 )
-                // Добавляем медиа URL если есть (iOS: photo_url, video_url, voice_url, sticker_url)
-                if (photoUrl != null) requestBody["photo_url"] = photoUrl
-                if (videoUrl != null) requestBody["video_url"] = videoUrl
-                if (voiceUrl != null) requestBody["voice_url"] = voiceUrl
-                if (stickerUrl != null) requestBody["sticker_url"] = stickerUrl
-
-                android.util.Log.i("ChatViewModel", "📤 body: action=sendMessage, receiverId=$otherUserId, isEncrypted=${encryptedText.isNotEmpty()}")
-
-                api.sendMessage(requestBody)
-                android.util.Log.i("ChatViewModel", "✅ Сообщение отправлено")
+                if (sendResult.isSuccess) {
+                    Log.i(TAG, "✅ Сообщение отправлено через CloudFunctionService")
+                } else {
+                    Log.e(TAG, "❌ Ошибка отправки: ${sendResult.exceptionOrNull()?.message}")
+                }
             } catch (e: Exception) {
                 android.util.Log.e("ChatViewModel", "❌ Ошибка отправки: ${e.message}")
                 _error.value = "Не удалось отправить: ${e.message}"
@@ -294,18 +357,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun loadChatPreview(chatId: String) {
         try {
-            val jwt = SecureStorage.getJwt()
-            val response = api.loadMessages(mutableMapOf<String, Any>(
-                "action" to "loadMessages",
-                "chatId" to chatId,
-                "jwt" to (jwt ?: ""),
-                "limit" to 10
-            ))
-            val messagesData = (response["messages"] as? List<Map<String, @JvmSuppressWildcards Any>>) ?: emptyList()
+            Log.i(TAG, "=== 🔍 loadChatPreview ===")
+            Log.i(TAG, "📱 Загрузка превью для чата: $chatId")
+            val result = CloudFunctionService.getMessages(chatId, limit = 10, offset = 0)
+            val messagesData = result.getOrNull() ?: emptyList<Map<String, Any>>()
             val msgs = parseMessagesResponse(messagesData, chatId)
+
+            // iOS: расшифровка превью сообщений
+            val myUid = SecureStorage.getMyId() ?: ""
+            val chat = _chats.value.find { it.id == chatId } ?: return
+            val decryptedMsgs = if (myUid.isNotEmpty()) {
+                decryptMessages(msgs, myUid, chat.otherUserId)
+            } else msgs
+
             val preview = ChatWithPreview(
-                chat = _chats.value.find { it.id == chatId } ?: return,
-                messages = msgs,
+                chat = chat,
+                messages = decryptedMsgs,
                 hasMoreMessages = msgs.size >= 10
             )
             val updated = _chatsWithPreview.value.toMutableMap()
@@ -334,6 +401,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ═══════════════════════════════════════════════════════════
+    // ДЕШИФРОВКА СООБЩЕНИЙ (iOS: decryptMessage в getEncryptedMessages)
+    // ═══════════════════════════════════════════════════════════
+
+    /**
+     * Расшифровка сообщений — аналог iOS decryptMessage в getEncryptedMessages.
+     * Если isEncrypted=true, пытается расшифровать поле text (или encryptedText как fallback).
+     */
+    private fun decryptMessages(messages: List<Chats.Message>, myUid: String, otherUserId: String): List<Chats.Message> {
+        return messages.map { msg ->
+            if (msg.isEncrypted) {
+                val encryptedPayload = msg.text.ifEmpty { msg.encryptedText }
+                if (encryptedPayload.isNotEmpty()) {
+                    val plain = EncryptionUtil.decrypt(encryptedPayload, myUid, otherUserId)
+                    if (plain != null) msg.copy(text = plain) else msg
+                } else msg
+            } else msg
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════
     // POLLING (iOS: startFallbackPolling, performLightweightSync)
     // ═══════════════════════════════════════════════════════════
 
@@ -353,14 +440,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun performLightweightSync() {
         try {
-            val jwt = SecureStorage.getJwt()
-            val response = api.loadChats(mutableMapOf<String, Any>(
-                "action" to "loadChats",
-                "yandexId" to "user1",
-                "jwt" to (jwt ?: ""),
-                "lightweight" to true
-            ))
-            val chatsData = (response["chats"] as? List<Map<String, @JvmSuppressWildcards Any>>) ?: emptyList()
+            Log.i(TAG, "=== 🔍 performLightweightSync ===")
+            val result = CloudFunctionService.getUserChats()
+            val chatsData = result.getOrNull() ?: emptyList<Map<String, Any>>()
             val chats = parseChatsResponse(chatsData)
             _chats.value = chats
         } catch (_: Exception) { }

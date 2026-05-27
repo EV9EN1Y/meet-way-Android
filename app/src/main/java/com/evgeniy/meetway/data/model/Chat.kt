@@ -19,7 +19,9 @@ data class Chat(
     val lastMessage: String = "",
     val lastMessageTime: Long = 0L,
     val lastMessageSender: String = "",
-    val unreadCount: Int = 0
+    val unreadCount: Int = 0,
+    /** iOS: otherUserId — ID собеседника (не мой) */
+    val otherUserId: String = ""
 )
 
 object Chats {
@@ -43,6 +45,7 @@ object Chats {
         // Реакции (iOS: [String: String] — userId: reaction)
         val reactions: Map<String, String> = emptyMap(),
         // Временное сообщение (iOS: id.hasPrefix("temp_"))
+        val isEncrypted: Boolean = false,
         val isPending: Boolean = false
     ) {
         /** iOS: hasMedia — есть фото или аудио */
