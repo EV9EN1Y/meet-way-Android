@@ -88,10 +88,13 @@ import com.evgeniy.meetway.data.model.Chats
 import com.evgeniy.meetway.ui.theme.AppColorScheme
 import com.evgeniy.meetway.ui.theme.LocalAppColors
 import com.evgeniy.meetway.util.EncryptionUtil
+import com.evgeniy.meetway.service.ObjectStorageService
 import com.evgeniy.meetway.util.MediaCache
 import com.evgeniy.meetway.viewmodel.ChatViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -350,6 +353,27 @@ fun VideoCircleMessage(
     modifier: Modifier = Modifier
 ) {
     val size = if (isExpanded) 300.dp else 180.dp
+    val context = LocalContext.current
+    var localVideoFile by remember { mutableStateOf<File?>(null) }
+    var isVideoFileDownloading by remember { mutableStateOf(false) }
+
+    // Скачиваем видео локально (S3 не даёт прямого доступа)
+    LaunchedEffect(videoUrl) {
+        if (videoUrl.isNotEmpty()) {
+            isVideoFileDownloading = true
+            try {
+                val uuid = extractUUIDFromUrl(videoUrl)
+                val userId = extractUserIdFromUrl(videoUrl)
+                if (uuid != null && userId != null) {
+                    val result = withContext(Dispatchers.IO) {
+                        ObjectStorageService.downloadVideo(videoUUID = uuid, userId = userId)
+                    }
+                    localVideoFile = result.getOrNull()
+                }
+            } catch (_: Exception) { }
+            isVideoFileDownloading = false
+        }
+    }
 
     Box(
         modifier = modifier
@@ -431,13 +455,14 @@ fun VideoCircleMessage(
                     }
                 }
 
-                // ExoPlayer when playing
+                // ExoPlayer when playing (используем локальный файл, а не прямой S3 URL)
                 if (isPlaying) {
                     AndroidView(
                         factory = { ctx ->
                             PlayerView(ctx).apply {
+                                val videoUri = localVideoFile?.let { Uri.fromFile(it) } ?: Uri.parse(videoUrl)
                                 val player = ExoPlayer.Builder(ctx).build().apply {
-                                    setMediaItem(MediaItem.fromUri(videoUrl))
+                                    setMediaItem(MediaItem.fromUri(videoUri))
                                     prepare()
                                     play()
                                 }
@@ -822,6 +847,26 @@ fun AudioPlaybackContent(
 ) {
     var isPlaying by remember { mutableStateOf(false) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var localAudioPath by remember { mutableStateOf<String?>(null) }
+    var isDownloadingAudio by remember { mutableStateOf(false) }
+
+    // Скачиваем аудио локально (S3 не даёт прямого доступа без SigV4)
+    LaunchedEffect(audioUrl) {
+        if (audioUrl.isNotEmpty()) {
+            isDownloadingAudio = true
+            try {
+                val uuid = extractUUIDFromUrl(audioUrl)
+                val userId = extractUserIdFromUrl(audioUrl)
+                if (uuid != null && userId != null) {
+                    val result = withContext(Dispatchers.IO) {
+                        ObjectStorageService.downloadAudio(audioUUID = uuid, userId = userId)
+                    }
+                    localAudioPath = result.getOrNull()?.absolutePath
+                }
+            } catch (_: Exception) { }
+            isDownloadingAudio = false
+        }
+    }
 
     DisposableEffect(audioUrl) {
         onDispose {
@@ -843,42 +888,53 @@ fun AudioPlaybackContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            IconButton(onClick = {
-                if (isPlaying) {
-                    mediaPlayer?.pause()
-                    isPlaying = false
-                } else {
-                    if (mediaPlayer == null) {
-                        MediaPlayer().apply {
-                            try {
-                                setDataSource(audioUrl)
-                                prepareAsync()
-                                setOnPreparedListener { mp ->
-                                    mp.start()
-                                    isPlaying = true
-                                }
-                                setOnCompletionListener {
-                                    isPlaying = false
-                                }
-                                mediaPlayer = this
-                            } catch (_: Exception) { }
-                        }
+            if (isDownloadingAudio) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+            } else {
+                IconButton(onClick = {
+                    if (isPlaying) {
+                        mediaPlayer?.pause()
+                        isPlaying = false
                     } else {
-                        mediaPlayer?.start()
-                        isPlaying = true
+                        val path = localAudioPath
+                        if (path != null) {
+                            if (mediaPlayer == null) {
+                                MediaPlayer().apply {
+                                    try {
+                                        setDataSource(path)
+                                        prepare()
+                                        start()
+                                        isPlaying = true
+                                        setOnCompletionListener {
+                                            isPlaying = false
+                                            mediaPlayer?.release()
+                                            mediaPlayer = null
+                                        }
+                                        mediaPlayer = this
+                                    } catch (_: Exception) { }
+                                }
+                            } else {
+                                mediaPlayer?.start()
+                                isPlaying = true
+                            }
+                        }
                     }
+                }, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Пауза" else "Воспроизвести",
+                        tint = Color.Blue,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
-            }, modifier = Modifier.size(28.dp)) {
-                Icon(
-                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Пауза" else "Воспроизвести",
-                    tint = Color.Blue,
-                    modifier = Modifier.size(28.dp)
-                )
             }
-            Column {
-                Text("Аудио сообщение", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text("Длительность: ${formatDurationShort(duration)}", fontSize = 12.sp, color = Color.Gray)
+            if (isDownloadingAudio) {
+                Text("Загрузка аудио...", fontSize = 14.sp, color = Color.Gray)
+            } else {
+                Column {
+                    Text("Аудио сообщение", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("Длительность: ${formatDurationShort(duration)}", fontSize = 12.sp, color = Color.Gray)
+                }
             }
         }
     }
@@ -1040,30 +1096,56 @@ fun FullScreenVideoDialog(
     videoUrl: String,
     onDismiss: () -> Unit
 ) {
+    var localVideoFile by remember { mutableStateOf<File?>(null) }
+    var isDownloading by remember { mutableStateOf(false) }
+
+    // Скачиваем видео локально (S3 требует SigV4 подпись)
+    LaunchedEffect(videoUrl) {
+        if (videoUrl.isNotEmpty()) {
+            isDownloading = true
+            try {
+                val uuid = extractUUIDFromUrl(videoUrl)
+                val userId = extractUserIdFromUrl(videoUrl)
+                if (uuid != null && userId != null) {
+                    val result = withContext(Dispatchers.IO) {
+                        ObjectStorageService.downloadVideo(videoUUID = uuid, userId = userId)
+                    }
+                    localVideoFile = result.getOrNull()
+                }
+            } catch (_: Exception) { }
+            isDownloading = false
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = Color.Black
         ) {
             Box(contentAlignment = Alignment.Center) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            player = ExoPlayer.Builder(ctx).build().apply {
-                                setMediaItem(MediaItem.fromUri(videoUrl))
-                                prepare()
-                                play()
+                if (isDownloading && localVideoFile == null) {
+                    CircularProgressIndicator(color = Color.White)
+                } else {
+                    val videoUri = localVideoFile?.let { Uri.fromFile(it) } ?: Uri.parse(videoUrl)
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                player = ExoPlayer.Builder(ctx).build().apply {
+                                    setMediaItem(MediaItem.fromUri(videoUri))
+                                    prepare()
+                                    play()
+                                }
+                                useController = true
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                layoutParams = android.view.ViewGroup.LayoutParams(
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                                )
                             }
-                            useController = true
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            layoutParams = android.view.ViewGroup.LayoutParams(
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
@@ -1173,6 +1255,23 @@ private fun getCacheKeyForMessage(messageId: String, mediaUrl: String): String {
 }
 
 /** Сохранение видео в галерею (iOS: saveVideoToGallery) */
+/**
+ * Извлечение userId из URL вида:
+ * https://storage.yandexcloud.net/baket-ivaaro/users/1497243782/DE049160-707A-4E5E-ACFE-58A67442F59B.jpg
+ */
+private fun extractUserIdFromUrl(url: String): String? {
+    val pattern = Regex("/users/(\\d+)/")
+    return pattern.find(url)?.groupValues?.getOrNull(1)
+}
+
+/**
+ * Извлечение UUID файла из URL (работает для .jpg, .jpeg, .png, .gif, .mp4, .m4a, .mov)
+ */
+private fun extractUUIDFromUrl(url: String): String? {
+    val pattern = Regex("/([^/]+)\\.(jpg|jpeg|png|gif|mp4|m4a|mov)$")
+    return pattern.find(url)?.groupValues?.getOrNull(1)
+}
+
 private fun saveVideoToGallery(context: Context, videoUrl: String, onResult: (Boolean, String?) -> Unit) {
     try {
         val uri = Uri.parse(videoUrl)
@@ -1324,10 +1423,16 @@ fun ChatsScreen(
         chatViewModel.selectChat(chatId, otherUserId)
     }
 
-    // ─── Мониторинг загрузки сообщений ───────────────────────────
+    // ─── Мониторинг загрузки сообщений и автопрокрутка к новым ──
     LaunchedEffect(currentMessages.size, isLoadingMessages) {
         Log.i("ChatsScreen", "Загружено сообщений: ${currentMessages.size}")
         Log.i("ChatsScreen", "isLoading: ${isLoadingMessages.get(chatId)}")
+        // Автоскролл к самому новому сообщению (в reverseLayout item 0 = низ)
+        if (currentMessages.isNotEmpty() && isLoadingMessages.get(chatId) != true) {
+            try {
+                listState.animateScrollToItem(0)
+            } catch (_: Exception) { }
+        }
     }
 
     // ─── Анимация записи ─────────────────────────────────────────
@@ -1391,10 +1496,25 @@ fun ChatsScreen(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        reverseLayout = true
                     ) {
+                        // Пагинация сверху (в reverseLayout последний item = верх списка)
+                        item {
+                            if (currentMessages.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("Загрузка старых сообщений...",
+                                        fontSize = 12.sp, color = Color.Gray)
+                                }
+                            }
+                        }
                         items(
-                            items = currentMessages,
+                            items = currentMessages.reversed(),
                             key = { it.id }
                         ) { msg ->
                             val isMine = msg.senderId == currentUserId
@@ -1405,18 +1525,18 @@ fun ChatsScreen(
                             val vidThumb = videoThumbnails[msg.id]
                             val isVidLoading = videoLoading[msg.id] ?: false
 
-                            // Загрузка фото из кэша при появлении (iOS: checkCacheForPhoto)
+                            // Загрузка фото через ObjectStorageService (iOS: checkCacheForPhoto)
                             if (msg.hasPhoto && photoBitmap == null && !isPhotoLoading) {
                                 LaunchedEffect(msg.id, msg.imageUrl) {
                                     loadingPhotos[msg.id] = true
-                                    val cacheKey = getCacheKeyForMessage(msg.id, msg.imageUrl)
-                                    val cached = MediaCache.getCachedImage(cacheKey)
-                                    if (cached != null) {
-                                        loadedPhotos[msg.id] = cached
-                                    } else {
-                                        // Заглушка — в реальном проекте ObjectStorage
-                                        loadedPhotos[msg.id] = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).apply {
-                                            eraseColor(android.graphics.Color.GRAY)
+                                    if (msg.imageUrl.isNotEmpty()) {
+                                        val photoUuid = extractUUIDFromUrl(msg.imageUrl)
+                                        val userId = extractUserIdFromUrl(msg.imageUrl)
+                                        if (photoUuid != null && userId != null) {
+                                            val bitmap = withContext(Dispatchers.IO) {
+                                                ObjectStorageService.downloadImage(photoUUID = photoUuid, userId = userId).getOrNull()
+                                            }
+                                            if (bitmap != null) loadedPhotos[msg.id] = bitmap
                                         }
                                     }
                                     loadingPhotos[msg.id] = false
@@ -1465,20 +1585,7 @@ fun ChatsScreen(
                             )
                         }
 
-                        // Индикатор пагинации (iOS: loadMoreMessagesForiOS17)
-                        item {
-                            if (currentMessages.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("Загрузка старых сообщений...",
-                                        fontSize = 12.sp, color = Color.Gray)
-                                }
-                            }
-                        }
+
                     }
                 }
             }
@@ -1644,8 +1751,7 @@ fun ChatsScreen(
                         isAudioPreviewPlaying = false
 
                         scope.launch {
-                            val size = currentMessages.size
-                            if (size > 0) listState.animateScrollToItem(size - 1)
+                            if (currentMessages.isNotEmpty()) listState.animateScrollToItem(0)
                         }
                     }
                 },
