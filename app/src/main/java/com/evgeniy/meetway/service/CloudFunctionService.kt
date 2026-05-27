@@ -1388,9 +1388,14 @@ object CloudFunctionService {
     private fun parseJsonObjectToMap(obj: JSONObject): Map<String, Any> {
         val names = obj.names() ?: return emptyMap()
         val keys = (0 until names.length()).map { names.getString(it) }
-        return keys.associateWith { key ->
+        val result = mutableMapOf<String, Any>()
+        for (key in keys) {
             val v = obj.get(key)
-            when (v) {
+            // КЛЮЧЕВОЙ ФИКС: JSONObject.NULL — это спец. объект-синглтон (не null).
+            // Раньше он попадал в else -> v.toString() и превращался в строку "null",
+            // что делало все медиа-поля непустыми и рендерило все сообщения как видео.
+            if (v === JSONObject.NULL) continue
+            result[key] = when (v) {
                 is String -> v
                 is Number -> v
                 is Boolean -> v
@@ -1398,11 +1403,12 @@ object CloudFunctionService {
                     // Конвертируем JSONArray в List (важно для participants) 
                     (0 until v.length()).map { i ->
                         val elem = v.opt(i)
-                        when (elem) {
-                            is String -> elem
-                            is Number -> elem
-                            is Boolean -> elem
-                            is JSONObject -> parseJsonObjectToMap(elem)
+                        when {
+                            elem === JSONObject.NULL -> null
+                            elem is String -> elem
+                            elem is Number -> elem
+                            elem is Boolean -> elem
+                            elem is JSONObject -> parseJsonObjectToMap(elem)
                             else -> elem?.toString() ?: ""
                         }
                     }
@@ -1410,6 +1416,7 @@ object CloudFunctionService {
                 else -> v.toString()
             }
         }
+        return result
     }
 
     /** Парсинг JSONObject в Map<String, String> */

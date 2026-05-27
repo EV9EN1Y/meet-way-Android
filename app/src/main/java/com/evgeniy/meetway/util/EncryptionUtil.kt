@@ -5,6 +5,7 @@ import android.util.Log
 import com.evgeniy.meetway.data.local.SecureStorage
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -22,6 +23,10 @@ import javax.crypto.spec.SecretKeySpec
 object EncryptionUtil {
 
     private const val TAG = "EncryptionUtil"
+
+    // Кэш ключей шифрования чатов: "minUid_maxUid" -> SecretKeySpec
+    // Позволяет избежать 100 000 итераций SHA-256 для каждого сообщения
+    private val chatKeyCache = ConcurrentHashMap<String, SecretKeySpec>()
 
     private const val AES_MODE = "AES/GCM/NoPadding"
     private const val GCM_TAG_LENGTH = 128 // bits
@@ -41,16 +46,21 @@ object EncryptionUtil {
      */
     private fun generateChatKey(user1: String, user2: String): SecretKeySpec {
         val participants = listOf(user1, user2).sorted()
+        val cacheKey = "${participants[0]}_${participants[1]}"
 
-        // iOS: let t2t = jkg().uu + jkg().x
-        // jkg().x = UserDefaults.standard.string(forKey: "kkr15") ?? ""
-        // Если kkr15 не задан — используем пустую строку (как в iOS)
+        // Проверяем кэш — ключ считается из ENCRYPTION_SALT + passphrase,
+        // которые не меняются в рамках сессии
+        chatKeyCache[cacheKey]?.let {
+            Log.d(TAG, "🔑 Ключ из кэша: ${participants[0]} <-> ${participants[1]}")
+            return it
+        }
+
         val passphrase = SecureStorage.getPassphrase() ?: ""
         val hasPassphrase = passphrase.isNotEmpty()
 
         // iOS: let chatKeyString = "\(t2t)_\(participants[0])_\(participants[1])"
         val rawKey = "${AppConfig.ENCRYPTION_SALT}${passphrase}_${participants[0]}_${participants[1]}"
-        Log.d(TAG, "🔑 Ключ для: ${participants[0]} <-> ${participants[1]} | passphrase=${hasPassphrase} | rawKey.length=${rawKey.length}")
+        Log.d(TAG, "🔑 Генерация ключа: ${participants[0]} <-> ${participants[1]} | passphrase=${hasPassphrase} | rawKey.length=${rawKey.length}")
 
         var keyData = rawKey.toByteArray(Charsets.UTF_8)
 
@@ -62,7 +72,12 @@ object EncryptionUtil {
 
         // Первые 32 байта — ключ AES-256 (как в iOS SymmetricKey(data: keyData))
         val keyBytes = keyData.copyOf(32)
-        return SecretKeySpec(keyBytes, "AES")
+        val key = SecretKeySpec(keyBytes, "AES")
+
+        // Сохраняем в кэш
+        chatKeyCache[cacheKey] = key
+        Log.d(TAG, "🔑 Ключ сгенерирован и сохранён в кэш: ${participants[0]} <-> ${participants[1]}")
+        return key
     }
 
     /**

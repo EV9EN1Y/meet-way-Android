@@ -123,8 +123,20 @@ fun MeetWayNavGraph(navController: NavHostController) {
         }
 
         // ─── Chats ──────────────────────────────────────────────
-        composable(Screen.Chats.route) {
-            ChatsScreen(navController = navController)
+        composable(
+            route = Screen.ChatRoom.ROUTE,
+            arguments = listOf(
+                navArgument("chatId") { type = NavType.StringType },
+                navArgument("otherUserId") { type = NavType.StringType }
+            )
+        ) { backStackEntry ->
+            val chatId = backStackEntry.arguments?.getString("chatId") ?: ""
+            val otherUserId = backStackEntry.arguments?.getString("otherUserId") ?: ""
+            ChatsScreen(
+                navController = navController,
+                chatId = chatId,
+                otherUserId = otherUserId
+            )
         }
         composable(Screen.ListAllMyChats.route) {
             ListAllMyChatsScreen(navController = navController)

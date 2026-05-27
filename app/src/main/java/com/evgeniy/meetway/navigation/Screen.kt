@@ -43,6 +43,12 @@ sealed class Screen(val route: String, val title: String = "") {
     /** 12**/ data object SearchScreen : Screen("search_screen")
     /** 13**/ data object LisAfterSearch : Screen("lis_after_search")
     /** 14**/ data object Chats : Screen("chats")
+
+    /** 14b**/ data object ChatRoom : Screen("chat/{chatId}/{otherUserId}") {
+        const val ROUTE = "chat/{chatId}/{otherUserId}"
+        fun createRoute(chatId: String, otherUserId: String) = "chat/$chatId/$otherUserId"
+    }
+
     /** 15**/ data object FirstScreenUserView : Screen("first_screen_user_view")
     /** 16**/ data object GoalScreenUserView : Screen("goal_screen_user_view")
     /** 17**/ data class RoadMapsUserView(val categoryIndex: Int = 0) : Screen("road_maps_user_view/{categoryIndex}") {

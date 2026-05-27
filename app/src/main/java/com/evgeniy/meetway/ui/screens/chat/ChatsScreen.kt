@@ -36,6 +36,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -82,6 +83,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavController
+import com.evgeniy.meetway.data.local.SecureStorage
 import com.evgeniy.meetway.data.model.Chats
 import com.evgeniy.meetway.ui.theme.AppColorScheme
 import com.evgeniy.meetway.ui.theme.LocalAppColors
@@ -1212,6 +1214,8 @@ private fun saveVideoToGallery(context: Context, videoUrl: String, onResult: (Bo
 @Composable
 fun ChatsScreen(
     navController: NavController,
+    chatId: String,
+    otherUserId: String,
     chatViewModel: ChatViewModel = viewModel()
 ) {
     val appColors = LocalAppColors.current
@@ -1226,6 +1230,10 @@ fun ChatsScreen(
     val isLoadingMessages by chatViewModel.isLoadingMessages.collectAsState()
     val chatUsersInfo by chatViewModel.chatUsersInfo.collectAsState()
     val cachedImages by chatViewModel.cachedImages.collectAsState()
+
+    // ─── Текущий пользователь из SecureStorage ───────────────────
+    val currentUserId = SecureStorage.getMyId() ?: ""
+    Log.i("ChatsScreen", "Открыт чат: chatId=$chatId, otherUserId=$otherUserId, myUserId=$currentUserId")
 
     // ─── Локальные состояния ─────────────────────────────────────
     var messageText by remember { mutableStateOf("") }
@@ -1256,9 +1264,6 @@ fun ChatsScreen(
     val videoLoading = remember { mutableStateMapOf<String, Boolean>() }
     val videoPlayingStates = remember { mutableStateMapOf<String, Boolean>() }
     val videoExpandedStates = remember { mutableStateMapOf<String, Boolean>() }
-
-    val currentUserId = "user1" // TODO: реальный UID
-    val otherUserId = currentOtherUserId.ifEmpty { "user2" }
 
     // ─── Список уже загруженных реакций ──────────────────────────
     var myReaction by remember { mutableStateOf<String?>(null) }
@@ -1306,11 +1311,23 @@ fun ChatsScreen(
         }
     }
 
-    // ─── Загружаем чат при старте ────────────────────────────────
-    LaunchedEffect(Unit) {
-        if (currentChatId.isEmpty()) {
-            chatViewModel.selectChat("chat1", "user2")
-        }
+    // ─── Проверка currentUserId ──────────────────────────────────
+    if (currentUserId.isEmpty()) {
+        Log.w("ChatsScreen", "myUserId пустой! Перенаправление...")
+        navController.popBackStack()
+        return
+    }
+
+    // ─── Загружаем чат при старте из параметров навигации ────────
+    LaunchedEffect(chatId, otherUserId) {
+        Log.i("ChatsScreen", "selectChat: chatId=$chatId, otherUserId=$otherUserId")
+        chatViewModel.selectChat(chatId, otherUserId)
+    }
+
+    // ─── Мониторинг загрузки сообщений ───────────────────────────
+    LaunchedEffect(currentMessages.size, isLoadingMessages) {
+        Log.i("ChatsScreen", "Загружено сообщений: ${currentMessages.size}")
+        Log.i("ChatsScreen", "isLoading: ${isLoadingMessages.get(chatId)}")
     }
 
     // ─── Анимация записи ─────────────────────────────────────────

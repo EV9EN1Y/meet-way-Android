@@ -46,6 +46,7 @@ import coil.request.ImageRequest
 import com.evgeniy.meetway.data.local.SecureStorage
 import com.evgeniy.meetway.data.model.Chat
 import com.evgeniy.meetway.data.model.Chats
+import com.evgeniy.meetway.navigation.Screen
 import com.evgeniy.meetway.service.ObjectStorageService
 import com.evgeniy.meetway.ui.theme.LocalAppColors
 import com.evgeniy.meetway.util.EncryptionUtil
@@ -208,7 +209,7 @@ fun ListAllMyChatsScreen(
                             onClick = {
                                 // iOS: viewModel.idUserhats = chat.otherUserId
                                 chatViewModel.selectChat(chatId, otherUserId)
-                                navController.navigate("chats")
+                                navController.navigate(Screen.ChatRoom.createRoute(chatId, otherUserId))
                             }
                         )
 

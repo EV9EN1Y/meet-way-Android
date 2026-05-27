@@ -11,11 +11,13 @@ import com.evgeniy.meetway.data.model.ChatWithPreview
 import com.evgeniy.meetway.data.model.Chats
 import com.evgeniy.meetway.service.CloudFunctionService
 import com.evgeniy.meetway.util.EncryptionUtil
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -364,7 +366,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         try {
             Log.i(TAG, "=== 🔍 loadChatPreview ===")
             Log.i(TAG, "📱 Загрузка превью для чата: $chatId")
-            val result = CloudFunctionService.getMessages(chatId, limit = 10, offset = 0)
+            val result = CloudFunctionService.getMessages(chatId, limit = 1, offset = 0)
             val messagesData = result.getOrNull() ?: emptyList<Map<String, Any>>()
             val msgs = parseMessagesResponse(messagesData, chatId)
 
@@ -439,29 +441,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Расшифровка сообщений — аналог iOS decryptMessage в getEncryptedMessages.
      * Если isEncrypted=true, пытается расшифровать поле text (или encryptedText как fallback).
      */
-    private fun decryptMessages(messages: List<Chats.Message>, myUid: String, otherUserId: String): List<Chats.Message> {
+    private suspend fun decryptMessages(messages: List<Chats.Message>, myUid: String, otherUserId: String): List<Chats.Message> {
         val encrypted = messages.count { it.isEncrypted }
         val plaintext = messages.size - encrypted
         Log.d(TAG, "🔓 decryptMessages: всего=${messages.size}, зашифровано=$encrypted, открытых=$plaintext, my=[$myUid], other=[$otherUserId]")
         if (encrypted > 0) {
-            // Логируем первое зашифрованное сообщение для диагностики
             val firstEnc = messages.firstOrNull { it.isEncrypted }
             Log.d(TAG, "📝 Первое зашифрованное: id=${firstEnc?.id}, senderId=${firstEnc?.senderId}, text_start=${firstEnc?.text?.take(40)}...")
         }
-        return messages.map { msg ->
-            if (msg.isEncrypted) {
-                val encryptedPayload = msg.text.ifEmpty { msg.encryptedText }
-                if (encryptedPayload.isNotEmpty()) {
-                    val plain = EncryptionUtil.decrypt(encryptedPayload, myUid, otherUserId)
-                    if (plain != null) {
-                        Log.d(TAG, "✅ Расшифровано: id=${msg.id}, текст=${plain.take(40)}")
-                        msg.copy(text = plain)
-                    } else {
-                        Log.w(TAG, "❌ Не расшифровано: id=${msg.id}, senderId=${msg.senderId}")
-                        msg
-                    }
+        return withContext(Dispatchers.Default) {
+            messages.map { msg ->
+                if (msg.isEncrypted) {
+                    val encryptedPayload = msg.text.ifEmpty { msg.encryptedText }
+                    if (encryptedPayload.isNotEmpty()) {
+                        val plain = EncryptionUtil.decrypt(encryptedPayload, myUid, otherUserId)
+                        if (plain != null) {
+                            Log.d(TAG, "✅ Расшифровано: id=${msg.id}, текст=${plain.take(40)}")
+                            msg.copy(text = plain)
+                        } else {
+                            Log.w(TAG, "❌ Не расшифровано: id=${msg.id}, senderId=${msg.senderId}")
+                            msg
+                        }
+                    } else msg
                 } else msg
-            } else msg
+            }
         }
     }
 
