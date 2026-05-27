@@ -1394,6 +1394,19 @@ object CloudFunctionService {
                 is String -> v
                 is Number -> v
                 is Boolean -> v
+                is JSONArray -> {
+                    // Конвертируем JSONArray в List (важно для participants) 
+                    (0 until v.length()).map { i ->
+                        val elem = v.opt(i)
+                        when (elem) {
+                            is String -> elem
+                            is Number -> elem
+                            is Boolean -> elem
+                            is JSONObject -> parseJsonObjectToMap(elem)
+                            else -> elem?.toString() ?: ""
+                        }
+                    }
+                }
                 else -> v.toString()
             }
         }

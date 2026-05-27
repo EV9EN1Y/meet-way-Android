@@ -10,7 +10,6 @@ import com.evgeniy.meetway.data.model.Chat
 import com.evgeniy.meetway.data.model.ChatWithPreview
 import com.evgeniy.meetway.data.model.Chats
 import com.evgeniy.meetway.service.CloudFunctionService
-import com.evgeniy.meetway.service.FirebaseService
 import com.evgeniy.meetway.util.EncryptionUtil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -256,7 +255,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 // iOS: isEncrypted — флаг шифрования
-                val isEncrypted = item["isEncrypted"] as? Boolean ?: false
+                // Сервер может вернуть Boolean, String ("true"/"false") или Number (0/1)
+                val isEncrypted = when (val enc = item["isEncrypted"]) {
+                    is Boolean -> enc
+                    is String -> enc.toBooleanStrictOrNull() ?: false
+                    is Number -> enc.toInt() != 0
+                    else -> false
+                }
 
                 // iOS: reactions — [String: String]
                 val reactions = item["reactions"] as? Map<String, String> ?: emptyMap()
@@ -381,22 +386,48 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) { }
     }
 
+    /**
+     * Загрузка информации о пользователе — аналог iOS loadUserInfoForChat.
+     * iOS: YandexDBManager.shared.getUserInfo(uid:) → name, profession, profileUserData
+     * Android: CloudFunctionService.getUserData(yandexId:) → UserProfileData.profile
+     *
+     * Заполняет ChatUserInfo (name, profession, language, country, avatarURL,
+     * rating, nickName, ratingAllInfo).
+     */
     fun loadChatUserInfo(userId: String) {
         if (_chatUsersInfo.value.containsKey(userId)) return
         viewModelScope.launch {
             try {
-                val result = FirebaseService.getUserData(userId)
-                result.onSuccess { data ->
-                    val info = ChatUserInfo(
-                        name = data["name"] as? String ?: userId,
-                        profession = data["profession"] as? String ?: "",
-                        avatarURL = data["avatar"] as? String ?: ""
-                    )
-                    val updated = _chatUsersInfo.value.toMutableMap()
-                    updated[userId] = info
-                    _chatUsersInfo.value = updated
+                Log.i(TAG, "=== loadChatUserInfo ===")
+                Log.i(TAG, "📱 Загрузка инфы пользователя: $userId")
+                val result = CloudFunctionService.getUserData(userId)
+                result.onSuccess { userData ->
+                    val profile = userData.profile
+                    Log.i(TAG, "📦 getUserData для $userId: profile=${profile != null}, name=${profile?.name ?: "NULL"}, avatar=${profile?.avatar?.take(50) ?: "NULL"}")
+                    if (profile != null) {
+                        val info = ChatUserInfo(
+                            name = profile.name.ifEmpty { userId },
+                            profession = profile.profession,
+                            language = profile.language,
+                            country = profile.country,
+                            avatarURL = profile.avatar,
+                            rating = profile.rating,
+                            nickName = profile.nickName,
+                            ratingAllInfo = profile.ratingAllInfo
+                        )
+                        val updated = _chatUsersInfo.value.toMutableMap()
+                        updated[userId] = info
+                        _chatUsersInfo.value = updated
+                        Log.i(TAG, "✅ Загружена инфа для $userId: name=${profile.name}, nick=${profile.nickName}")
+                    } else {
+                        Log.w(TAG, "⚠️ Профиль для $userId пустой — пропускаем")
+                    }
+                }.onFailure { error ->
+                    Log.e(TAG, "❌ Ошибка загрузки инфы $userId: ${error.message}")
                 }
-            } catch (_: Exception) { }
+            } catch (e: Exception) {
+                Log.e(TAG, "❌ loadChatUserInfo exception: ${e.message}")
+            }
         }
     }
 
@@ -409,12 +440,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Если isEncrypted=true, пытается расшифровать поле text (или encryptedText как fallback).
      */
     private fun decryptMessages(messages: List<Chats.Message>, myUid: String, otherUserId: String): List<Chats.Message> {
+        val encrypted = messages.count { it.isEncrypted }
+        val plaintext = messages.size - encrypted
+        Log.d(TAG, "🔓 decryptMessages: всего=${messages.size}, зашифровано=$encrypted, открытых=$plaintext, my=[$myUid], other=[$otherUserId]")
+        if (encrypted > 0) {
+            // Логируем первое зашифрованное сообщение для диагностики
+            val firstEnc = messages.firstOrNull { it.isEncrypted }
+            Log.d(TAG, "📝 Первое зашифрованное: id=${firstEnc?.id}, senderId=${firstEnc?.senderId}, text_start=${firstEnc?.text?.take(40)}...")
+        }
         return messages.map { msg ->
             if (msg.isEncrypted) {
                 val encryptedPayload = msg.text.ifEmpty { msg.encryptedText }
                 if (encryptedPayload.isNotEmpty()) {
                     val plain = EncryptionUtil.decrypt(encryptedPayload, myUid, otherUserId)
-                    if (plain != null) msg.copy(text = plain) else msg
+                    if (plain != null) {
+                        Log.d(TAG, "✅ Расшифровано: id=${msg.id}, текст=${plain.take(40)}")
+                        msg.copy(text = plain)
+                    } else {
+                        Log.w(TAG, "❌ Не расшифровано: id=${msg.id}, senderId=${msg.senderId}")
+                        msg
+                    }
                 } else msg
             } else msg
         }

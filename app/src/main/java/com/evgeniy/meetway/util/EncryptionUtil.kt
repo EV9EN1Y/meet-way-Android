@@ -46,10 +46,11 @@ object EncryptionUtil {
         // jkg().x = UserDefaults.standard.string(forKey: "kkr15") ?? ""
         // Если kkr15 не задан — используем пустую строку (как в iOS)
         val passphrase = SecureStorage.getPassphrase() ?: ""
+        val hasPassphrase = passphrase.isNotEmpty()
 
         // iOS: let chatKeyString = "\(t2t)_\(participants[0])_\(participants[1])"
         val rawKey = "${AppConfig.ENCRYPTION_SALT}${passphrase}_${participants[0]}_${participants[1]}"
-        Log.d(TAG, "🔑 Генерация ключа для: ${participants[0]} <-> ${participants[1]}")
+        Log.d(TAG, "🔑 Ключ для: ${participants[0]} <-> ${participants[1]} | passphrase=${hasPassphrase} | rawKey.length=${rawKey.length}")
 
         var keyData = rawKey.toByteArray(Charsets.UTF_8)
 
@@ -124,7 +125,7 @@ object EncryptionUtil {
      *   - else → return decryptedText
      */
     fun decrypt(encryptedText: String, user1: String, user2: String): String? {
-        Log.d(TAG, "🔓 Дешифрование сообщения для чата ${user1} <-> ${user2}")
+        Log.d(TAG, "🔓 Дешифрование: u1=[${user1}] u2=[${user2}] msg_len=${encryptedText.length} msg_start=${encryptedText.take(20)}...")
 
         // iOS: guard !encryptedText.isEmpty → return ""
         if (encryptedText.isEmpty()) {

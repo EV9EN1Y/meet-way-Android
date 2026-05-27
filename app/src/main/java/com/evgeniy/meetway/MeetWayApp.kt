@@ -93,6 +93,12 @@ class MeetWayApp : Application() {
         // ── 2. БАЗОВАЯ ИНИЦИАЛИЗАЦИЯ ──
         SecureStorage.init(this)
 
+        // iOS key kkr15: UserDefaults.standard.set("8137tr8gf", forKey: "kkr15")
+        if (SecureStorage.getPassphrase() == null) {
+            SecureStorage.savePassphrase("8137tr8gf")
+            Log.i(TAG, "🔑 Passphrase (kkr15) инициализирован")
+        }
+
         // ── 3. FIREBASE ──
         // Firebase инициализируется автоматически через google-services.json плагин
         // FirebaseApp.initializeApp(this) вызывается автоматически

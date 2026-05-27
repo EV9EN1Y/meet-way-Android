@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricPrompt
@@ -286,9 +287,12 @@ private fun ChatRow(
     // ═══ Decrypt message (iOS: onAppear → MessageCryptoManager.decryptMessage) ═══
     LaunchedEffect(chat.lastMessage) {
         if (chat.lastMessage.isNotEmpty() && myUserId.isNotEmpty() && otherUserId.isNotEmpty()) {
+            Log.d("ChatRow", "🔓 Расшифровка: my=$myUserId, other=$otherUserId, msg.len=${chat.lastMessage.length}")
+            Log.d("ChatRow", "📝 Текст (первые 50): ${chat.lastMessage.take(50)}")
             val decrypted = withContext(Dispatchers.Default) {
                 EncryptionUtil.decrypt(chat.lastMessage, myUserId, otherUserId)
             }
+            Log.d("ChatRow", "✅ Результат: ${if (decrypted != null) decrypted.take(50) else "NULL"}")
             decryptedMessage = decrypted
         }
     }
@@ -353,7 +357,7 @@ private fun ChatRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    userInfo?.name ?: "Пользователь",
+                    userInfo?.name ?: otherUserId,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     color = appColors.textBlackForeAll,
