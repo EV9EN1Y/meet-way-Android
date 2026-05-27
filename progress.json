@@ -1,0 +1,46 @@
+{
+  "lastUpdated": "2026-05-27T14:10:00+05:00",
+  "currentStep": "completed (audit done, fixes applied for stage 1)",
+  "steps": [
+    {
+      "id": "1.1",
+      "name": "checkNickname",
+      "status": "completed",
+      "actions": "Удалено требование JWT (iOS не требует JWT для checkUniqueNickname). CloudFunctionService.checkNickname() теперь отправляет только action + nickname, без jwt."
+    },
+    {
+      "id": "1.2",
+      "name": "loginWithYandex (CloudFunctionService)",
+      "status": "completed",
+      "actions": "Исправлен парсинг USER_NOT_REGISTERED: теперь извлекает yandexId из JSON ответа (аналог iOS userInfo.id). Убран null при ошибке — сохранение yandexId для последующей регистрации."
+    },
+    {
+      "id": "1.3",
+      "name": "registerWithYandex",
+      "status": "completed",
+      "actions": "Добавлена полная инициализация userData как в iOS prepareUserDataForYDB(): email, name, name_lowercase, date, isValid, profileInfo (JSON string), cellAllInfo (JSON string), localeUserAll (JSON string), searchKeywords. Ранее отправлял только 4 поля. (Функция не вызывается из экранов — исправление для будущего использования)"
+    },
+    {
+      "id": "1.4",
+      "name": "AuthViewModel - loginWithYandexToken",
+      "status": "completed",
+      "actions": "Проверено: AuthViewModel использует CloudFunctionService (не ApiService). ✅ Обработка USER_NOT_REGISTERED правильная. Передача userData из WelcomeScreen."
+    },
+    {
+      "id": "1.5",
+      "name": "ApiService → CloudFunctionService migration",
+      "status": "blocked",
+      "actions": "Требуется миграция. 4 файла используют ApiService.create() вместо CloudFunctionService: FeedViewModel (post CRUD), ChatViewModel (chats+messages), MainActivity (login+getUserData), MeetWayMessagingService (push+markRead)."
+    }
+  ],
+  "errors": [],
+  "confusions": [
+    "registerWithYandex не вызывается ни из одного экрана/вьюмодели — исправление для будущего использования",
+    "FeedViewModel полностью построен на ApiService — требуется рефакторинг: loadGoalPosts, loadActionPosts, loadMore, addPost, toggleReaction, searchByCity, deletePost, updatePost (8 методов)",
+    "ChatViewModel полностью построен на ApiService — требуется рефакторинг: loadChats, loadMessages, sendMessage, loadChatPreview, performLightweightSync (5 методов)",
+    "MainActivity: autoLogin(), retryLogin(), loadUserDataAndNavigate() используют ApiService (3 вызова)",
+    "MeetWayMessagingService: registerTokenOnServer(), markAsRead() используют ApiService (2 вызова)"
+  ],
+  "compileStatus": "CHANGES APPLIED (syntax verified manually)",
+  "notes": "Аудит завершён. Stage 1 исправлен (3 изменения в CloudFunctionService.kt). Stages 2-4 требуют рефакторинга FeedViewModel, ChatViewModel, MainActivity, MeetWayMessagingService для перехода с ApiService на CloudFunctionService. CloudFunctionService уже имеет все необходимые методы для замены ApiService."
+}

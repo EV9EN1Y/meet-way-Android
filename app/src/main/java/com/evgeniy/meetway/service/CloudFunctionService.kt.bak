@@ -1,0 +1,429 @@
+package com.evgeniy.meetway.service
+
+import com.evgeniy.meetway.data.local.SecureStorage
+import com.evgeniy.meetway.data.model.*
+import com.evgeniy.meetway.data.remote.NetworkModule
+import com.evgeniy.meetway.util.AppConfig
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+/**
+ * Полный порт YandexDBManager.swift (первые 4860 строк).
+ * Единый сервис для вызовов Yandex Cloud Functions.
+ *
+ * Все запросы → POST на https://functions.yandexcloud.net/d4efavboiige7c7leqkf
+ * Body: JSON с action + параметры
+ */
+object CloudFunctionService {
+
+    private const val TAG = "CloudFunctionService"
+    private const val BASE_URL = AppConfig.YANDEX_CLOUD_FUNCTIONS_URL
+    private const val JWT_CACHE_DURATION_MS = 7200_000L // 2 часа
+
+    private val gson = Gson()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .certificatePinner(NetworkModule.certificatePinner)
+        .build()
+
+    // ─── JWT Cache ──────────────────────────────────────────────
+    private var jwtMemoryCache: String? = null
+    private var cacheExpiry: Long = 0
+
+    private fun getValidJwt(): String? {
+        // 1. Memory cache
+        if (jwtMemoryCache != null && System.currentTimeMillis() < cacheExpiry) {
+            return jwtMemoryCache
+        }
+        // 2. SecureStorage
+        val stored = SecureStorage.getJwt()
+        if (stored != null && !isJwtExpired(stored)) {
+            jwtMemoryCache = stored
+            cacheExpiry = System.currentTimeMillis() + JWT_CACHE_DURATION_MS
+            return stored
+        }
+        // 3. Даже просроченный возвращаем (сервер решит)
+        if (stored != null) return stored
+        return null
+    }
+
+    private fun isJwtExpired(jwt: String): Boolean {
+        return try {
+            val parts = jwt.split(".")
+            if (parts.size < 2) return true
+            val payload = String(android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE))
+            val json = JSONObject(payload)
+            val exp = json.optLong("exp", 0)
+            exp > 0 && System.currentTimeMillis() / 1000 > exp
+        } catch (_: Exception) { true }
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // БАЗОВЫЙ ВЫЗОВ CLOUD FUNCTION
+    // iOS: URLSession + dataTask → Result<T, Error>
+    // ════════════════════════════════════════════════════════════
+
+    private suspend fun <T> callFunction(
+        params: Map<String, Any>,
+        parse: (JSONObject) -> T?
+    ): Result<T> = withContext(Dispatchers.IO) {
+        try {
+            val jsonBody = gson.toJson(params)
+            val request = Request.Builder()
+                .url(BASE_URL)
+                .post(RequestBody.create("application/json".toMediaType(), jsonBody))
+                .addHeader("Content-Type", "application/json")
+                .build()
+
+            val response = client.newCall(request).execute()
+            val body = response.body?.string()
+
+            if (!response.isSuccessful || body == null) {
+                return@withContext Result.failure(
+                    Exception("HTTP ${response.code}: ${response.message}")
+                )
+            }
+
+            val json = JSONObject(body)
+            val result = parse(json)
+            if (result != null) Result.success(result)
+            else Result.failure(Exception("Parse error: $body"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // 1. JWT АВТОРИЗАЦИЯ (iOS: loginWithYandex → exchange → save)
+    // ════════════════════════════════════════════════════════════
+
+    /** Обмен Yandex токена на JWT (iOS: exchangeYandexTokenForJWT) */
+    suspend fun exchangeYandexToken(yandexToken: String, userData: Map<String, Any> = emptyMap(), action: String = "exchangeToken"): Result<String> {
+        return callFunction(mapOf("yandexToken" to yandexToken, "userData" to userData, "action" to action)) { json ->
+            if (json.optBoolean("success")) {
+                val jwt = json.optString("jwt")
+                if (jwt.isNotEmpty()) {
+                    SecureStorage.saveJwt(jwt)
+                    jwtMemoryCache = jwt
+                    jwt
+                } else null
+            } else null
+        }
+    }
+
+    /** Создать пользователя на сервере (iOS: createUserOnServer) */
+    suspend fun createUser(yandexToken: String, userData: Map<String, Any>): Result<String> {
+        return callFunction(mapOf("yandexToken" to yandexToken, "userData" to userData)) { json ->
+            if (json.optBoolean("success")) json.optString("yandexId") else null
+        }
+    }
+
+    /** Проверка уникальности никнейма (iOS: checkUniqueNickname) */
+    suspend fun checkNickname(nickname: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "checkNickname", "nickname" to nickname, "jwt" to jwt)) { json ->
+            json.optBoolean("isAvailable")
+        }
+    }
+
+    /** Force clean login (iOS: forceCleanLogin) */
+    suspend fun forceCleanLogin(): Result<String> {
+        SecureStorage.clearJwt()
+        jwtMemoryCache = null
+        return Result.success("Cleaned")
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // 2. ПОЛЬЗОВАТЕЛЬ (iOS: getUserData, updateUserData, parseUserDataFromYDB)
+    // ════════════════════════════════════════════════════════════
+
+    /** Получить данные пользователя (iOS: callGetUserDataFunction + parseUserDataFromYDB) */
+    suspend fun getUserData(yandexId: String): Result<UserProfileData> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "getUserData", "yandexId" to yandexId, "jwt" to jwt)) { json ->
+            parseUserProfile(json)
+        }
+    }
+
+    /** Обновление профиля (iOS: updateUserDataProfileInfo) */
+    suspend fun updateUserProfile(yandexId: String, profileInfo: Map<String, Any>): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "updateUserData", "yandexId" to yandexId, "jwt" to jwt, "profileInfo" to profileInfo)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    /** Обновление целей/ячеек (iOS: updateUserDataCellAllInfo) */
+    suspend fun updateCellAllInfo(yandexId: String, cellData: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "updateCellAllInfo", "yandexId" to yandexId, "jwt" to jwt, "cellAllInfo" to cellData)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    /** Обновление мест (iOS: updateUserDataLocatesUser) */
+    suspend fun updateLocates(yandexId: String, locatesData: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "updateLocates", "yandexId" to yandexId, "jwt" to jwt, "locatesData" to locatesData)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // 3. ПОИСК ПОЛЬЗОВАТЕЛЕЙ (iOS: searchUsersByMultipleKeywords + parseSearchResults)
+    // ════════════════════════════════════════════════════════════
+
+    /** Поиск пользователей по ключевым словам */
+    suspend fun searchUsers(keywords: List<String>): Result<List<SearchUserResult>> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "searchUsers", "keywords" to keywords, "jwt" to jwt)) { json ->
+            val arr = json.optJSONArray("users") ?: return@callFunction emptyList()
+            (0 until arr.length()).mapNotNull { i ->
+                val u = arr.optJSONObject(i) ?: return@mapNotNull null
+                SearchUserResult(
+                    id = u.optString("id"),
+                    name = u.optString("name"),
+                    profession = u.optString("profession"),
+                    avatarURL = u.optString("avatarURL"),
+                    countRelClear = u.optInt("countRelClear"),
+                    countRelevantToMyKeys = u.optInt("countRelevantToMyKeys")
+                )
+            }
+        }
+    }
+
+    data class SearchUserResult(
+        val id: String, val name: String, val profession: String,
+        val avatarURL: String, val countRelClear: Int, val countRelevantToMyKeys: Int
+    )
+
+    // ════════════════════════════════════════════════════════════
+    // 4. ПОСТЫ (iOS: addPost, searchPostsByType, setReaction, fetchPostsWithPagination...)
+    // ════════════════════════════════════════════════════════════
+
+    /** Добавить пост (iOS: addPost) */
+    suspend fun addPost(post: String, typePostDocument: String): Result<String> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "addPost", "post" to post, "typePostDocument" to typePostDocument, "jwt" to jwt)) { json ->
+            json.optString("postId")
+        }
+    }
+
+    /** Получить посты по типу (iOS: searchPostsByType) */
+    suspend fun searchPostsByType(typePost: String): Result<List<Map<String, Any>>> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "searchPostsByType", "typePost" to typePost, "jwt" to jwt)) { json ->
+            val arr = json.optJSONArray("posts") ?: return@callFunction emptyList()
+            parseJsonArrayToMaps(arr)
+        }
+    }
+
+    /** Поставить/убрать реакцию (iOS: handleUserReaction) */
+    suspend fun setReaction(postId: String, emoji: String, userId: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "setReaction", "idPost" to postId, "emoji" to emoji, "userId" to userId, "jwt" to jwt)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    /** Получить посты с пагинацией (iOS: fetchPostsWithPagination) */
+    suspend fun fetchPostsWithPagination(typePostDocument: String, limit: Int = 5, lastDocument: String? = null): Result<Pair<List<Map<String, Any>>, String?>> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        val params = mutableMapOf<String, Any>("action" to "fetchPostsWithPagination", "typePostDocument" to typePostDocument, "limit" to limit, "jwt" to jwt)
+        lastDocument?.let { params["lastDocument"] = it }
+        return callFunction(params) { json ->
+            val arr = json.optJSONArray("posts") ?: return@callFunction null
+            val posts = parseJsonArrayToMaps(arr)
+            val nextDoc = json.optString("lastDocument", null)
+            Pair(posts, nextDoc)
+        }
+    }
+
+    /** Удалить пост (iOS: deletePost) */
+    suspend fun deletePost(typePostDocument: String, idPost: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "deletePost", "typePostDocument" to typePostDocument, "idPost" to idPost, "jwt" to jwt)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    /** Получить алерт для всех пользователей (iOS: getPostById) */
+    suspend fun getAppAlert(): Result<List<String>> {
+        return callFunction(mapOf("action" to "loadAppAlert")) { json ->
+            val arr = json.optJSONArray("alert") ?: return@callFunction null
+            (0 until arr.length()).map { arr.optString(it) }
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // 5. ЧАТЫ (iOS: getUserChats, sendEncryptedMessageToChat, getEncryptedMessages...)
+    // ════════════════════════════════════════════════════════════
+
+    /** Получить чаты пользователя (iOS: getUserChats) */
+    suspend fun getUserChats(): Result<List<Map<String, Any>>> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "loadChats", "jwt" to jwt)) { json ->
+            val arr = json.optJSONArray("chats") ?: return@callFunction null
+            parseJsonArrayToMaps(arr)
+        }
+    }
+
+    /** Получить сообщения чата (iOS: getEncryptedMessages) */
+    suspend fun getMessages(chatId: String, limit: Int = 50): Result<List<Map<String, Any>>> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "loadMessages", "chatId" to chatId, "jwt" to jwt, "limit" to limit)) { json ->
+            val arr = json.optJSONArray("messages") ?: return@callFunction null
+            parseJsonArrayToMaps(arr)
+        }
+    }
+
+    /** Отправить сообщение (iOS: sendEncryptedMessageToChat) */
+    suspend fun sendMessage(chatId: String, receiverId: String, text: String, encryptedText: String, senderId: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf(
+            "action" to "sendMessage", "chatId" to chatId, "receiverId" to receiverId,
+            "text" to text, "encryptedText" to encryptedText, "senderId" to senderId, "jwt" to jwt
+        )) { json -> json.optBoolean("success") }
+    }
+
+    /** Поставить реакцию на сообщение (iOS: addReactionToEncryptedMessage) */
+    suspend fun reactToMessage(chatId: String, messageId: String, reaction: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "addReactionToMessage", "chatId" to chatId, "messageId" to messageId, "reaction" to reaction, "jwt" to jwt)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    /** Пометить сообщения как прочитанные (iOS: markMessagesAsRead) */
+    suspend fun markMessagesAsRead(chatId: String, userId: String? = null): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        val params = mutableMapOf<String, Any>("action" to "markMessagesAsRead", "chatId" to chatId, "jwt" to jwt)
+        userId?.let { params["userId"] = it }
+        return callFunction(params) { json -> json.optBoolean("success") }
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // 6. PUSH (iOS: registerAPNSToken → Yandex CNS)
+    // ════════════════════════════════════════════════════════════
+
+    /** Регистрация FCM токена в Yandex CNS (iOS: registerAPNSToken) */
+    suspend fun registerPushToken(fcmToken: String, yandexId: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "registerPush", "token" to fcmToken, "yandexId" to yandexId, "platform" to "android", "jwt" to jwt)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // 7. ЖАЛОБЫ И РЕЙТИНГ (iOS: sendComplaint, updateRatingAllInfo)
+    // ════════════════════════════════════════════════════════════
+
+    /** Отправить жалобу (iOS: sendComplaintAllBaseData) */
+    suspend fun sendComplaint(postId: String, reason: String, userId: String): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "complaint", "postId" to postId, "reason" to reason, "userId" to userId, "jwt" to jwt)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    /** Обновить рейтинг (iOS: updateRatingAllInfo) */
+    suspend fun updateRating(userId: String, newRating: String, ratingData: Map<String, String>): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "updateRating", "yandexId" to userId, "newRating" to newRating, "ratingData" to ratingData, "jwt" to jwt)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    /** Удалить аккаунт (iOS: DELETE_User_Account) */
+    suspend fun deleteAccount(): Result<Boolean> {
+        val jwt = getValidJwt() ?: return Result.failure(Exception("No JWT"))
+        return callFunction(mapOf("action" to "deleteAccount", "jwt" to jwt)) { json ->
+            json.optBoolean("success")
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // HELPERS
+    // ════════════════════════════════════════════════════════════
+
+    data class UserProfileData(
+        val profile: UserDataProfile?,
+        val cells: List<List<List<GoalCell>>>?,
+        val locales: List<LocationInfo>?,
+        val keys: List<String>?,
+        val yandexId: String?
+    )
+
+    private fun parseUserProfile(json: JSONObject): UserProfileData? {
+        try {
+            val profileObj = json.optJSONObject("profile") ?: return null
+            val profile = UserDataProfile(
+                name = profileObj.optString("name", "Имя"),
+                email = profileObj.optString("email", ""),
+                avatar = profileObj.optString("avatar", ""),
+                profession = profileObj.optString("profession", ""),
+                country = profileObj.optString("country", ""),
+                achievements = profileObj.optString("achievements", "0"),
+                rating = profileObj.optString("rating", "0"),
+                registrationDate = profileObj.optString("registrationDate", ""),
+                language = profileObj.optString("language", "Русский"),
+                themeColor = profileObj.optString("themeColor", "cyan"),
+                statusUser = profileObj.optString("statusUser", ""),
+                nickName = profileObj.optString("nickName", ""),
+                placeOfResidence = profileObj.optString("placeOfResidence", ""),
+                secondLanguage = profileObj.optString("secondLanguage", ""),
+                countActions = profileObj.optInt("countActions"),
+                countComplaint = profileObj.optInt("countComplaint"),
+                accountStatus = AccountStatus.fromString(profileObj.optString("accountStatus", "active"))
+            )
+
+            var cells: List<List<List<GoalCell>>>? = null
+            val cellsStr = profileObj.optString("cellAllInfo")
+            if (cellsStr.isNotEmpty()) {
+                try { cells = gson.fromJson(cellsStr, object : TypeToken<List<List<List<GoalCell>>>>() {}.type) }
+                catch (_: Exception) { }
+            }
+
+            var locales: List<LocationInfo>? = null
+            val localesStr = profileObj.optString("userLocalesInfo")
+            if (localesStr.isNotEmpty()) {
+                try { locales = gson.fromJson(localesStr, object : TypeToken<List<LocationInfo>>() {}.type) }
+                catch (_: Exception) { }
+            }
+
+            val keys = profileObj.optJSONArray("keysSearch")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }
+            }
+            val yandexId = profileObj.optString("yandexId")
+
+            return UserProfileData(profile, cells, locales, keys, yandexId)
+        } catch (_: Exception) { return null }
+    }
+
+    private fun parseJsonArrayToMaps(arr: org.json.JSONArray): List<Map<String, Any>> {
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val names = obj.names() ?: return@mapNotNull null
+            val keys = (0 until names.length()).map { names.getString(it) }
+            keys.associateWith { key ->
+                val v = obj.get(key)
+                when (v) {
+                    is String -> v
+                    is Number -> v
+                    is Boolean -> v
+                    else -> v.toString()
+                }
+            }
+        }
+    }
+}

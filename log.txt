@@ -1,0 +1,312 @@
+════════════════════════════════════════════════════════
+=== MeetWay iOS → Android v18: GRPCInterceptor + GRPCURLProtocol + KeychainManager + MessageCryptoManager + Registration Port ===
+Date: 2026-05-26 20:24 GMT+5
+Source: GRPCInterceptor.swift (277 строк) + GRPCURLProtocol.swift (108 строк) + KeychainManager.swift (228 строк) + MessageCryptoManager.swift (193 строк) + Registration.swift (315 строк)
+Target: SslPinningInterceptor.kt + SecureStorage.kt + EncryptionUtil.kt + RegistrationScreen.kt (Android)
+
+[OK] Все 4 файла портированы. Build: SUCCESS
+
+───── 1. GRPCInterceptor.swift (277 строк) + GRPCURLProtocol.swift (108 строк) → SslPinningInterceptor.kt (182 строк) ─────
+
+iOS GRPCInterceptor:
+- Swizzling в Yandex SDK (injectIntoYandexSDK — поиск классов, swizzling методов)
+- verifyPinning(for:) — проверка хеша сертификата для хоста
+- getCertificateHashSync(for:) — синхронное получение хеша через URLSession
+- getHashFromTrust(_:) — SHA256 хеш публичного ключа через CommonCrypto (CC_SHA256)
+- setupURLProtocolInterceptor() — регистрация GRPCURLProtocol
+
+iOS GRPCURLProtocol:
+- canInit(with:) — перехват запросов к target hosts (functions.yandexcloud.net, storage.yandexcloud.net, api.yandex.ru)
+- urlSession(_:didReceive:completionHandler:) — TrustKit + fallback проверка pinning
+- getCertificateHash(from:) — SHA256 хеш из SecTrust
+
+Android SslPinningInterceptor:
+✅ DOMAIN_PINS: 5 доменов с хешами из AppConfig.SslPins (фактические SHA256 из iOS TrustKit)
+✅ createCertificatePinner(): Domain + pin = "sha256/$hash" для всех 5 доменов (с резервным BACKUP_PIN)
+✅ createInterceptor(): OkHttp Interceptor → логирование запроса, SSLPeerUnverifiedException обработка (аналог iOS алерта)
+✅ verifyPinningForResponse(): SHA256 хеш из X509Certificate.publicKey.encoded → MessageDigest → Base64 (аналог iOS getCertificateHashSync + getHashFromTrust)
+✅ validate(): проверка валидности CertificatePinner (аналог iOS валидации)
+
+Использование: OkHttpClient.Builder()
+    .certificatePinner(SslPinningInterceptor.createCertificatePinner())
+    .addInterceptor(SslPinningInterceptor.createInterceptor())
+    .build()
+
+───── 2. KeychainManager.swift (228 строк) → SecureStorage.kt (195 строк) ─────
+
+iOS KeychainManager:
+- saveKey/loadKey/deleteKey — service/account-based доступ
+- generateRandomKey() — 32 bytes SecRandomCopyBytes → base64
+
+iOS KeychainHelper:
+- save(_:for:) — SecItemAdd + SecItemUpdate fallback
+- get(for:) — SecItemCopyMatching
+- delete(for:) — SecItemDelete
+- hasToken(for:) — проверка наличия
+
+Android SecureStorage (v18 additions):
+✅ generateRandomKey(): 32-byte SecureRandom → Base64 (аналог SecRandomCopyBytes)
+✅ saveValue(key, value): EncryptedSharedPreferences edit().putString.apply (аналог KeychainHelper.save)
+✅ getValue(key): getString (аналог KeychainHelper.get)
+✅ deleteValue(key): remove().apply (аналог KeychainHelper.delete)
+✅ hasValue(key): contains (аналог KeychainHelper.hasToken)
+✅ Логирование: TAG + debug/e логи для всех операций (аналог iOS print)
+
+Существовало (v1-17):
+- saveJwt/getJwt/hasJwt/clearJwt
+- saveEncryptionKey/getEncryptionKey/hasEncryptionKey
+- savePassphrase/getPassphrase (kkr15)
+- saveCredentials/getEmail/getPassword/clearCredentials
+- saveCnsEndpointArn/getCnsEndpointArn
+- clearAll
+
+───── 3. MessageCryptoManager.swift (193 строк) → EncryptionUtil.kt (161 строк) ─────
+
+iOS MessageCryptoManager:
+- getChatKey(user1:user2:) → SymmetricKey:
+    t2t = jkg().uu + jkg().x     // uu = хардкод salt, x = UserDefaults("kkr15") ?? ""
+    chatKeyString = "\(t2t)_p0_p1"
+    100000 × SHA-256(keyData)
+    SymmetricKey(data: keyData)
+- encryptMessage(_:chatBetween:and:) → AES.GCM.seal → combined.base64EncodedString()
+    empty text → "__EMPTY_PHOTO_MESSAGE__" маркер
+- decryptMessage(_:chatBetween:and:) → Data(base64Encoded) → AES.GCM.SealedBox → .open
+    "__EMPTY_PHOTO_MESSAGE__" → return "" (пустая строка для фото)
+
+Android EncryptionUtil (v18 fix):
+✅ generateChatKey(): passphrase = SecureStorage.getPassphrase() ?: "" — ТОЧНО как iOS (если kkr15 не задан → пустая строка, НЕ генерируем новый)
+✅ rawKey = "${AppConfig.ENCRYPTION_SALT}${passphrase}_${participants[0]}_${participants[1]}" — IDEM iOS
+✅ 100000 итераций SHA-256 — IDEM iOS
+✅ AES/GCM/NoPadding — IDEM iOS AES.GCM
+✅ IV 12 bytes + ciphertext + tag в Base64 — IDEM iOS sealedBox.combined
+✅ empty text → "__EMPTY_PHOTO_MESSAGE__" — IDEM iOS
+✅ decrypt: "__EMPTY_PHOTO_MESSAGE__" → "" — IDEM iOS
+
+ФИКС: v17 генерировал новый passphrase если null → НЕПРАВИЛЬНО (iOS использует "")
+        v18: passphrase ?: "" — IDEM iOS jkg().x = UserDefaults.standard.string(forKey: "kkr15") ?? ""
+
+───── 4. Registration.swift (315 строк) → RegistrationScreen.kt (305 строк) ─────
+
+iOS Registration:
+- @State: email, birthday, password, name, nickName, checkRegistration, isLoading, showPassword
+- yandexObserver: YandexLoginSDKObserver
+- Алерты: isRegistrAlert, allertCountPasswordCharacters, allertCountnickNameCharacters, allertNickFree
+- registerUser(): check nickName.count < 3 → alert; checkRegistration → alert;
+    YandexDBManager.checkUniqueNickname → registerUserWithYandex → loginWithYandex → viewModel.seett → FirstScrin
+- UI: headerView (MeetWay + "Создать новый аккаунт"), nameField, nickNameField,
+    registerButton ("Зарегистрироваться через Яндекс"), policyCheckbox (чекбокс + текст с URL)
+- toolbar: chevron.left + "Назад" → router.navigateBack()
+
+Android RegistrationScreen (v18 additions):
+✅ 4 отдельных AlertDialog:
+    - Политика конфиденциальности: "Необходимо согласие с политикой конфиденциальности"
+    - Пароль: "Пароль должен быть более 6 символов"
+    - Никнейм: "Никнейм должен быть более 3 символов"
+    - Никнейм занят: "Никнейм: '$nickName' занят 🥲" + "Придумайте другой Никнейм" + сброс nickName
+✅ Кликабельная ссылка политики: Intent(ACTION_VIEW, "http://empretradingsupport.tilda.ws")
+    (iOS: UIApplication.shared.open(url))
+✅ Validation: nickName.length < 3 → showNicknameAlert (iOS: nickName.count < 3)
+         password.length < 6 → showPasswordAlert (iOS: пароль не показывается — через Яндекс)
+         !checkPrivacy → showPrivacyAlert (iOS: policyCheckbox)
+✅ UserAuth с полями name, email, password, nickName (iOS: registerUserWithYandex)
+
+Существовало (v1-17):
+- Поля: name, email, password, nickName
+- OutlinedTextField с appColors стилями
+- Checkbox политики
+- LaunchedEffect(isLoggedIn) → navigate("first_scrin")
+- Кнопка Назад → navController.popBackStack()
+- error?.let для отображения ошибок Firebase
+
+───── BUILD ─────
+✅ ./gradlew assembleDebug → BUILD SUCCESSFUL (2s)
+⚠️ Warnings: SecureStorage.kt — EncryptedSharedPreferences/MasterKey deprecation (старый security-crypto API)
+   Это не ошибки — проект использует устаревший API, миграция в отдельной задаче.
+
+════════════════════════════════════════════════════════
+=== MeetWay iOS → Android v19 (ФИНАЛЬНЫЙ БАТЧ): Welcome + RecoverPassword + LISTForbiddenWords + JailbreakDetector + FactButt + VMRegistration + ++Extentions + NotificationService ===
+Date: 2026-05-26 20:28 GMT+5
+Source: Welcome.swift (149 строк) + RecoverPassword.swift (137 строк) + LISTForbiddenWords.swift (84 строк) + JailbreakDetector.swift (70 строк) + FactButt.swift (70 строк) + VMRegistration.swift (29 строк) + ++Extentions.swift (28 строк) + NotificationService.swift (93 строк)
+Target: WelcomeScreen.kt + RecoverPasswordScreen.kt + WordFilter.kt + SecurityDetector.kt + MeetWayButtons.kt + VMRegistration.kt [NEW] + SwipeBackUtils.kt [NEW] + MeetWayMessagingService.kt (+NotificationHelper)
+
+[OK] Все 8 файлов портированы. Build: SUCCESS
+
+───── 1. Welcome.swift (149 строк) → WelcomeScreen.kt (149 строк) ─────
+
+iOS Welcome:
+- @EnvironmentObject viewModel + router
+- @State isLoaded (loading), isRegisterAccount (alert)
+- Button "Войти" → YandexDBManager.shared.loginWithYandex
+    - success → viewModel.seett(yandexId) → router.navigateTo(.FirstScrin)
+    - error "USER_NOT_REGISTERED" → isRegisterAccount = true
+    - else → router.navigateTo(.Welcome) (остаёмся)
+- Button "Зарегистрироваться" → router.navigateTo(.Registration)
+- LoadingView().zIndex(1000) when isLoaded
+- Alert "Ошибка входа" / "Аккаунт не зарегистрирован"
+
+Android WelcomeScreen:
+✅ Yandex OAuth через Chrome Custom Tabs (YandexAuthService.startLogin) — аналог iOS YandexLoginSDK
+✅ AuthRedirectActivity получает callback → AuthViewModel.handleYandexLogin(jwt) → isLoggedIn = true
+✅ LaunchedEffect(isLoggedIn) → navController.navigate("first_scrin") — аналог iOS router.navigateTo(.FirstScrin)
+✅ LaunchedEffect(authError) → обработка USER_NOT_REGISTERED → AlertDialog
+✅ AlertDialog "Ошибка входа" / "Аккаунт не зарегистрирован" — IDEM iOS
+✅ CircularProgressIndicator overlay when isLoading (аналог LoadingView)
+✅ btnBigBackG / btnBigForeG / btnBigEmptyBack / btnBigEmptyFore / btnBigEmptyBorder — IDEM iOS funcColorTheme
+✅ Кнопка "Зарегистрироваться" → navigate("registration") — IDEM iOS
+
+───── 2. RecoverPassword.swift (137 строк) → RecoverPasswordScreen.kt (152 строк) ─────
+
+iOS RecoverPassword:
+- @State email, showAlert, alertMessage
+- @FocusState EmailFocused
+- fireMan = FireBaseManager()
+- TextField("Email") с .onChange удаление пробелов
+- .focused($EmailFocused) + border highlight
+- .overlay(RoundedRectangle(cornerRadius: 11).stroke(border, lineWidth: 2))
+- Button "Отправить запрос" → fireMan.resetPassword(email) { success in ... }
+- Alert "Уведомление" / "Инструкция отправлена" / "Неправильный формат"
+- Toolbar back button → router.navigateBack()
+- Tap to dismiss keyboard
+
+Android RecoverPasswordScreen:
+✅ OutlinedTextField с keyboardType(Email) + ImeAction.Done — аналог iOS TextField + .keyboardType(.emailAddress)
+✅ .onFocusChanged → border highlight (аналог iOS FocusState + overlay stroke)
+✅ onValueChange с replace(" ", "") → аналог iOS .onChange removing spaces
+✅ Button → FirebaseService.resetPassword(email) — аналог iOS fireMan.resetPassword(email:)
+✅ AlertDialog "Уведомление" / "Инструкция отправлена" / "Неправильный формат" — IDEM iOS
+✅ Навигация на enter_account после успеха (аналог iOS router.navigateTo(.EnterAccount))
+✅ Tap to hide keyboard (аналог iOS resignFirstResponder)
+
+───── 3. LISTForbiddenWords.swift (84 строк) → WordFilter.kt (100 строк) ─────
+
+iOS LISTForbiddenWords:
+- class SearchForbiddenWords
+- forbiddenWords: [String] загружается из Bundle.main.url(forResource: "words", withExtension: "txt")
+- containsBadWord(text:) — простая проверка
+- containsBadWord3(text:) — нормализация:
+    lowercased → replacingOccurrences of "[@#$%^&*]" with "а" → removing spaces
+    print логирование для отладки
+- String extension levenshteinDistance(to:)
+
+Android WordFilter:
+✅ object WordFilter (аналог iOS class SearchForbiddenWords)
+✅ initialize(context) — загрузка из assets/words.txt (аналог iOS Bundle.main.url + String(contentsOf:))
+✅ containsBadWord(text) — аналог iOS containsBadWord()
+✅ containsBadWordNormalized(text) — аналог iOS containsBadWord3():
+    lowerCase().replace(Regex("[@#$%^&*]"), "а").replace(" ", "") — IDEM iOS
+✅ findForbiddenWords(text) — список найденных слов
+✅ isNicknameValid() / isPasswordValid() — legacy методы сохранены
+
+───── 4. JailbreakDetector.swift (70 строк) → SecurityDetector.kt (120 строк) ─────
+
+iOS JailbreakDetector:
+- struct JailbreakDetector { static func isJailbroken() -> Bool }
+- 1. Проверка путей: /Applications/Cydia.app, /Applications/Sileo.app, /bin/bash, /etc/apt...
+- 2. Запись в /private/jailbreak_test_* → удаление → успех = jailbreak
+- 3. URL-схемы: cydia://, sileo://, zbra://, filza://
+- 4. dlsym(RTLD_DEFAULT, "fork") + fork() → pid >= 0 = jailbreak
+
+Android SecurityDetector:
+✅ object SecurityDetector
+✅ checkRootBinaries(): /sbin/su, /system/bin/su, /system/xbin/su, /data/local/... — аналог iOS jailbreakPaths
+✅ checkWritableSystemPartitions(): запись в /system/jailbreak_test_* → удаление → root — аналог iOS write test
+✅ checkDangerousPackages(context): проверка через PackageManager на Magisk/Xposed/Frida — аналог iOS URL-схем
+✅ checkHooks(): Class.forName("XposedBridge") + frida paths — аналог iOS dlsym+fork
+✅ checkCustomRecovery(): /system/recovery-from-boot.p — аналог проверки путей из iOS
+
+───── 5. FactButt.swift (70 строк) → MeetWayButtons.kt (145 строк) ─────
+
+iOS FactButt (весь код закомментирован — восстановлен по комментариям):
+- func fbtnutn(focuse: Bool, size: CGFloat, iconS: String, action):
+    focusColor = focuse ? viewModel.funcColorTheme().barSelectBackG : Color.clear
+    Image(systemName: iconS) с фоном focusColor, cornerRadius 40
+- func tapBar(size:, iconS:, collorFront:, collorBack:):
+    Image(systemName: iconS) с frontColor/backColor
+
+Android MeetWayButtons:
+✅ MeetWayButton(text, onClick, appColors) — legacy, сохранён
+✅ MeetWayOutlinedButton(text, onClick, appColors) — legacy, сохранён
+✅ MeetWayIconButton(icon, onClick, isFocused, size):
+    focusColor = if (isFocused) appColors.barSelectBackG else Color.Transparent — IDEM iOS
+    size.dp + RoundedCornerShape(40) — IDEM iOS
+    IconButton с background — аналог iOS Button с ZStack
+✅ MeetWayImageIconButton(imageVector, contentDescription, isFocused, iconSize, tint) — обёртка с Icon
+✅ MeetWayTapBarButton(icon, size, frontColor, backColor) — аналог iOS tapBar()
+
+───── 6. VMRegistration.swift (29 строк) → VMRegistration.kt [NEW] (62 строк) ─────
+
+iOS VMRegistration:
+- class VMRegistration: ObservableObject
+- @Published showAlert: Bool = false
+- @Published showAlert2: Bool = false
+- @Published navigateToEnterAccount: Bool = false
+- func setShowAlert(_ value: Bool) { DispatchQueue.main.async { self.showAlert = value } }
+- func setShowAlert2(_ value2: Bool) { DispatchQueue.main.async { self.showAlert2 = value2 } }
+
+Android VMRegistration:
+✅ class VMRegistration (iOS: class VMRegistration)
+✅ _showAlert: MutableStateFlow(false) + showAlert: StateFlow (iOS: @Published showAlert)
+✅ _showAlert2: MutableStateFlow(false) + showAlert2: StateFlow (iOS: @Published showAlert2)
+✅ _navigateToEnterAccount: MutableStateFlow(false) (iOS: @Published navigateToEnterAccount)
+✅ setShowAlert(value) (iOS: setShowAlert), setShowAlert2(value) (iOS: setShowAlert2)
+✅ setNavigateToEnterAccount(value) + reset()
+✅ Все методы thread-safe через StateFlow (iOS: DispatchQueue.main.async)
+
+───── 7. ++Extentions.swift (28 строк) → SwipeBackUtils.kt [NEW] (32 строк) ─────
+
+iOS ++Extentions:
+- extension View { func addSwipeBackGesture(action:) -> some View }
+- DragGesture().onEnded { if value.startLocation.x < 50 && value.translation.width > 80 { action() } }
+
+Android SwipeBackUtils:
+✅ object SwipeBackUtils
+✅ MIN_SWIPE_DISTANCE = 200f (iOS: translation.width > 80 — в Compose пиксели крупнее)
+✅ EDGE_THRESHOLD = 150f (iOS: startLocation.x < 50 — в Compose координаты отличаются)
+✅ isSwipeBack(startX, translationX): startX < EDGE_THRESHOLD && translationX > MIN_SWIPE_DISTANCE
+   Используется с Modifier.pointerInput в Compose (аналог iOS DragGesture)
+
+───── 8. NotificationService.swift (93 строк) → MeetWayMessagingService.kt (+ NotificationHelper) (458+118 строк) ─────
+
+iOS NotificationService:
+- class NotificationService { static let shared = NotificationService() }
+- requestAuthorization(): UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+- sendMessageNotification(userName:, messageCount:, chatID:, otherUserID:):
+    UNMutableNotificationContent → title/body/sound/interruptionLevel/.timeSensitive
+    content.userInfo = ["chatID":..., "otherUserID":..., "notificationType": "new_message"]
+    UNTimeIntervalNotificationTrigger(1, false)
+- clearAllNotifications(): removeAllDeliveredNotifications() + removeAllPendingNotificationRequests()
+- clearBadge(): UIApplication.shared.applicationIconBadgeNumber = 0
+- checkNotificationSettings(): getNotificationSettings { ... }
+
+Android NotificationHelper (добавлен в MeetWayMessagingService.kt):
+✅ requestNotificationPermission(context): Android 13+ POST_NOTIFICATIONS runtime permission — аналог iOS requestAuthorization()
+✅ showLocalNotification(context, userName, messageCount, chatId, otherUserId):
+    NotificationCompat.Builder с title/body/sound/Priority.HIGH/CATEGORY_MESSAGE — аналог iOS content.title/body/sound
+    Intent с chatId + senderId для тапа — аналог iOS content.userInfo
+✅ clearAllNotifications(context): NotificationManagerCompat.cancelAll() — аналог iOS removeAllDeliveredNotifications
+✅ clearBadge(context): NotificationManager.cancel(0) — аналог iOS applicationIconBadgeNumber = 0
+✅ checkNotificationSettings(context): Android 13+ POST_NOTIFICATIONS check + notification channels log — аналог iOS getNotificationSettings
+
+───── EXTRA: FirebaseService.kt — resetPassword() добавлен ─────
+
+iOS FireBaseManager:
+- func resetPassword(email: String, completion: @escaping (Bool) -> Void) {
+    Auth.auth().sendPasswordReset(withEmail: email) { error in completion(error == nil) } }
+
+Android FirebaseService (добавлен):
+✅ suspend fun resetPassword(email: String): Result<Unit>
+    auth.sendPasswordResetEmail(email).await()
+    Result.success / Result.failure(Exception)
+
+───── BUILD ─────
+✅ ./gradlew assembleDebug → BUILD SUCCESSFUL (4s)
+⚠️ Warnings:
+   - MeetWayButtons.kt: 'outlinedButtonBorder' is deprecated (новый API с enabled параметром)
+   - SecureStorage.kt: EncryptedSharedPreferences deprecation (существующее, не из v19)
+
+════════════════════════════════════════════════════════
+=== ALL BATCHES COMPLETED ===
+File count (v19): 8 iOS → 8+ Android (6 updated + 2 NEW)
+Total project files: ~48 Kotlin files
+Build status: SUCCESS ✅
+════════════════════════════════════════════════════════

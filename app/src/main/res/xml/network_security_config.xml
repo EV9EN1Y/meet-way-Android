@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!-- Yandex Cloud Functions API (HTTP for now, SSL pinning later) -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">functions.yandexcloud.net</domain>
+        <domain includeSubdomains="true">storage.yandexcloud.net</domain>
+        <domain includeSubdomains="true">firestore.googleapis.com</domain>
+        <domain includeSubdomains="true">identitytoolkit.googleapis.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

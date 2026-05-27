@@ -1,0 +1,74 @@
+{
+  "files": {
+    "chats.swift": {
+      "status": "completed",
+      "target": "ChatsScreen.kt",
+      "ios_lines": 5472,
+      "android_lines": 1816,
+      "notes": "Все компоненты перенесены: AudioPreviewView, CombinedPreviewView, RecordingIndicatorView, AudioVisualizerView, ReactionPickerView, видео-кружки, сохранение видео в галерею, пагинация, FullScreenImage/Video, статусы сообщений, реакции, аудио-запись, фото-превью, комбинированные превью, шифрование."
+    },
+    "FirstScrin.swift": {
+      "status": "completed",
+      "target": "FirstScrinScreen.kt",
+      "ios_lines": 3409,
+      "android_lines": 1878,
+      "notes": "Все компоненты перенесены: ProfileHeaderSection, StatusSection, InfoExpandSection, SkillTabSelector, BigCardView, CountrySection, BottomTabBar, CellEditOverlay, AddCardDialog, AddCountryDialog, EditCountryDialog, ComplaintDialog, FullscreenAvatarOverlay. Build SUCCESSFUL."
+    },
+    "LentaMainView.swift": {
+      "status": "completed",
+      "target": "LentaMainViewScreen.kt",
+      "ios_lines": 2198,
+      "android_lines": 1719,
+      "notes": "Все компоненты перенесены: GoalAchievementPostView, ActionPostView, FullscreenImageView, BottomTabBarComponent, TopSearchBar, CreateActionPostDialog, CreateGoalAchievementPostDialog, ComplaintDialog, DeleteConfirmDialog, OnboardingAlert, LoadingOverlay, пагинация, Pull-to-refresh. Build SUCCESSFUL."
+    },
+    "PostsStructsUI.swift": {
+      "status": "completed",
+      "target": "LentaMainViewScreen.kt",
+      "ios_lines": 914,
+      "android_lines": 1719,
+      "notes": "Все UI-компоненты постов перенесены в LentaMainViewScreen.kt. Build SUCCESSFUL."
+    },
+    "FirstScreenUserView.swift": {
+      "status": "completed",
+      "target": "FirstScreenUserView.kt",
+      "ios_lines": 1532,
+      "android_lines": 1316,
+      "notes": "Полный перенос профиля другого пользователя: AlienProfileHeaderSection, SkeletonLoadingView, InfoPanelSection, AlienSkillTabSelector, AlienGoalCellGrid + AlienBigCardView, AlienCountrySection + AlienCountryCard, WriteMessageButton, FullscreenAvatarOverlay, ComplaintDialog, AlienBottomTabBar. Добавлено в ProfileViewModel: loadAlienUserData (полная), loadAlienAvatar, clearAlienData, setAlienUid. Build SUCCESSFUL."
+    },
+    "RoadMap.swift": {
+      "status": "completed",
+      "target": "RoadMapScreen.kt",
+      "ios_lines": 739,
+      "android_lines": 560,
+      "notes": "Полный перенос: 3-колоночная сетка, цветные ячейки с градиентом, прогресс-бар + иконка (scope/trophy), выезжающий редактор (слайдер + 9-цветная палитра + удаление/сохранение), 3 кнопки '+' для колонок, категорийные табы, хэптика при касании, анимация выезда. Добавлено в ProfileViewModel: addCardByColumn, removeCellByColumnPosition. Build SUCCESSFUL."
+    },
+    "SettingScreen.swift": {
+      "status": "completed",
+      "target": "SettingScreen.kt",
+      "ios_lines": 1122,
+      "android_lines": 1075,
+      "notes": "Полный перенос: редактирование профиля (ник/имя/профессия с валидацией через WordFilter и checkNickname), языки (основной + второй), страна и место проживания, цветовая тема (9 цветов с пикером), смена пароля (Firebase Auth reauth + updatePassword), управление push-уведомлениями (4 тоггла: сообщения/лайки/комментарии/системные), обратная связь/поддержка (текстовое поле + отправка через CloudFunctionService), политика конфиденциальности и пользовательское соглашение (URL), удаление аккаунта (двойное подтверждение + password confirmation), экспорт данных (JSON через FileProvider + Intent.ACTION_SEND), clear cache (рекурсивное удаление кэш-директории), выход из профиля (JWT clear + сброс StateFlow), ячейки настроек с иконками и стрелками, анимации animateContentSize. Build SUCCESSFUL (1 warning — deprecated TextSnippet)."
+    },
+    "EnterAcaunt.swift": {
+      "status": "completed",
+      "target": "EnterAccountScreen.kt",
+      "ios_lines": 387,
+      "android_lines": 292,
+      "notes": "Полный порт: Yandex OAuth login, loading overlay, password toggle, error alert, back button. Build SUCCESS."
+    },
+    "listAllMyChats.swift": {
+      "status": "completed",
+      "target": "ListAllMyChatsScreen.kt",
+      "ios_lines": 384,
+      "android_lines": 338,
+      "notes": "Полный порт: biometric auth (BiometricPrompt), avatar loading (ObjectStorageService), message decryption (EncryptionUtil), user info display, polling. Build SUCCESS."
+    },
+    "AudioPlayerView.swift": {
+      "status": "completed",
+      "target": "AudioPlayerView.kt",
+      "ios_lines": 319,
+      "android_lines": 231,
+      "notes": "НОВЫЙ компонент. ExoPlayer + play/pause + progress Slider + time display + background playback + error handling. Build SUCCESS."
+    }
+  }
+}

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Permissions -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+
+    <application
+        android:name=".MeetWayApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MeetWay"
+        android:networkSecurityConfig="@xml/network_security_config"
+        tools:targetApi="36">
+        <!-- Yandex OAuth Redirect (запасной вариант) -->
+        <activity
+            android:name=".AuthRedirectActivity"
+            android:exported="true"
+            android:theme="@style/Theme.MeetWay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <!-- Кастомная схема: yx547697fe6e9d46ea9a7e538922d1425d://auth -->
+                <data
+                    android:scheme="yx547697fe6e9d46ea9a7e538922d1425d"
+                    android:host="auth" />
+            </intent-filter>
+        </activity>
+
+        <!-- Yandex OAuth WebView (основной вариант — перехват редиректа внутри приложения) -->
+        <activity
+            android:name=".YandexAuthWebViewActivity"
+            android:exported="false"
+            android:theme="@style/Theme.MeetWay" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MeetWay"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- FCM Push Messaging Service -->
+        <service
+            android:name=".service.MeetWayMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- BroadcastReceiver для действий push-уведомлений (iOS: UNNotificationAction) -->
+        <receiver
+            android:name=".service.MeetWayMessagingService$NotificationActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="REPLY_ACTION" />
+                <action android:name="MARK_AS_READ" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>
