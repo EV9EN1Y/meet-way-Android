@@ -3,7 +3,7 @@ package com.evgeniy.meetway.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -126,4 +126,4 @@ fun getAppColorScheme(themeColor: String = "cyan", darkTheme: Boolean = false): 
 /**
  * CompositionLocal для доступа к AppColorScheme в любом Composable.
  */
-val LocalAppColors = staticCompositionLocalOf { getAppColorScheme() }
+val LocalAppColors = compositionLocalOf { getAppColorScheme() }

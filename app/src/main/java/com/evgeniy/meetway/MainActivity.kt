@@ -20,11 +20,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.rememberNavController
 import com.evgeniy.meetway.data.remote.ApiService
 import com.evgeniy.meetway.data.local.SecureStorage
 import com.evgeniy.meetway.navigation.MeetWayNavGraph
 import com.evgeniy.meetway.ui.theme.MeetWayTheme
+import com.evgeniy.meetway.viewmodel.ProfileViewModel
 import kotlinx.coroutines.*
 
 /**
@@ -133,7 +135,14 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        MeetWayTheme {
+        // Создаём ProfileViewModel на уровне Activity (iOS: @StateObject)
+        // Все дочерние экраны получают тот же экземпляр через viewModel()
+        val profileViewModel: ProfileViewModel = viewModel()
+
+        // Наблюдаем текущий цвет темы — при изменении MeetWayTheme перекомпозируется
+        val currentThemeColor by profileViewModel.currentThemeColor.collectAsState()
+
+        MeetWayTheme(themeColor = currentThemeColor) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 MeetWayNavGraph(navController = navController)
             }
