@@ -157,6 +157,7 @@ fun LentaMainViewScreen(
         }
     }
 
+    // ─── Pagination: iOS checkForLoadMore + loadMorePostsIfNeeded ───
     LaunchedEffect(shouldLoadMore) {
         if (shouldLoadMore && !isLoadingMore) {
             feedViewModel.loadMore(if (!pypePage) "goal" else "action")
@@ -197,13 +198,14 @@ fun LentaMainViewScreen(
                 },
                 actions = {
                     // Кнопка показать мои посты (iOS: person.fill)
+                    // iOS: YandexDBManager.shared.findPostsByAuthor(idUser:, typeDocument:)
                     IconButton(onClick = {
                         if (pypePage) {
                             tapShowAllMyPostsAction = true
-                            feedViewModel.searchByCity(feedViewModel.myId) // show my action posts
+                            feedViewModel.loadMyPosts("action")
                         } else {
                             tapShowAllMyPostsGoalsAndAchivements = true
-                            feedViewModel.searchByCity(feedViewModel.myId)
+                            feedViewModel.loadMyPosts("goal")
                         }
                     }) {
                         Icon(Icons.Default.Person, contentDescription = "Мои посты",
