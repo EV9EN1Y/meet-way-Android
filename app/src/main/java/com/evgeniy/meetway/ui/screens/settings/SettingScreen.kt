@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -73,7 +74,7 @@ private const val TAG_SETTINGS = "SettingScreen"
 @Composable
 fun SettingScreen(
     navController: NavController,
-    profileViewModel: ProfileViewModel = viewModel()
+    profileViewModel: ProfileViewModel = viewModel(LocalContext.current as ComponentActivity)
 ) {
     val appColors = LocalAppColors.current
     val context = LocalContext.current
@@ -84,14 +85,14 @@ fun SettingScreen(
     val myUid by profileViewModel.myUid.collectAsState()
     val isLoading by profileViewModel.isLoading.collectAsState()
 
-    // ── Локальные состояния полей ──
-    var nickName by remember { mutableStateOf(userProfile.nickName) }
-    var name by remember { mutableStateOf(userProfile.name) }
-    var profession by remember { mutableStateOf(userProfile.profession) }
-    var language by remember { mutableStateOf(userProfile.language) }
-    var secondLanguage by remember { mutableStateOf(userProfile.secondLanguage) }
-    var country by remember { mutableStateOf(userProfile.country) }
-    var placeOfResidence by remember { mutableStateOf(userProfile.placeOfResidence) }
+    // ── Локальные состояния полей (iOS: @State с init from viewModel.userProfile)
+    var nickName by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var profession by remember { mutableStateOf("") }
+    var language by remember { mutableStateOf("") }
+    var secondLanguage by remember { mutableStateOf("") }
+    var country by remember { mutableStateOf("") }
+    var placeOfResidence by remember { mutableStateOf("") }
 
     // ── Состояния ошибок валидации ──
     var nickNameError by remember { mutableStateOf(false) }
@@ -178,19 +179,27 @@ fun SettingScreen(
         label = "contentAlpha"
     )
 
-    // Синхронизация с userProfile при изменении
-    LaunchedEffect(userProfile.nickName, userProfile.name, userProfile.profession) {
-        nickName = userProfile.nickName
-        name = userProfile.name
-        profession = userProfile.profession
+    // Заполняем поля когда профиль загружен (iOS: onAppear + onChange)
+    LaunchedEffect(userProfile.nickName) {
+        if (userProfile.nickName.isNotEmpty() && nickName.isEmpty()) nickName = userProfile.nickName
     }
-    LaunchedEffect(userProfile.language, userProfile.secondLanguage) {
-        language = userProfile.language
-        secondLanguage = userProfile.secondLanguage
+    LaunchedEffect(userProfile.name) {
+        if (userProfile.name.isNotEmpty() && userProfile.name != "Имя" && name.isEmpty()) name = userProfile.name
     }
-    LaunchedEffect(userProfile.country, userProfile.placeOfResidence) {
-        country = userProfile.country
-        placeOfResidence = userProfile.placeOfResidence
+    LaunchedEffect(userProfile.profession) {
+        if (userProfile.profession.isNotEmpty() && profession.isEmpty()) profession = userProfile.profession
+    }
+    LaunchedEffect(userProfile.language) {
+        if (userProfile.language.isNotEmpty() && language.isEmpty()) language = userProfile.language
+    }
+    LaunchedEffect(userProfile.secondLanguage) {
+        if (userProfile.secondLanguage.isNotEmpty() && secondLanguage.isEmpty()) secondLanguage = userProfile.secondLanguage
+    }
+    LaunchedEffect(userProfile.country) {
+        if (userProfile.country.isNotEmpty() && country.isEmpty()) country = userProfile.country
+    }
+    LaunchedEffect(userProfile.placeOfResidence) {
+        if (userProfile.placeOfResidence.isNotEmpty() && placeOfResidence.isEmpty()) placeOfResidence = userProfile.placeOfResidence
     }
 
     // ── Логика никнейма (iOS: nickNameLogicChange) ──
