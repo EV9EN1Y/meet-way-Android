@@ -104,8 +104,8 @@ fun FirstScrinScreen(
     var showCountrySection by remember { mutableStateOf(false) }
     var showCardSection by remember { mutableStateOf(true) }
     var bottomBarTab by remember { mutableIntStateOf(0) }
-    var statusText by remember { mutableStateOf("") }
     var statusError by remember { mutableStateOf(false) }
+    val statusText = userProfile.statusUser
     var showInfoUser by remember { mutableStateOf(false) }
     var alertShowInfo by remember { mutableStateOf(false) }
 
@@ -191,7 +191,7 @@ fun FirstScrinScreen(
     val placesCount = profileViewModel.countPlaces()
     val winsCount = profileViewModel.countWins()
     val goalsCount = profileViewModel.countGoals()
-    val profileDaysAgo = remember {
+    val profileDaysAgo = remember(userProfile.registrationDate) {
         countDaysSinceRegistration(userProfile.registrationDate)
     }
 
@@ -225,12 +225,7 @@ fun FirstScrinScreen(
         }
     }
 
-    // Статус при загрузке
-    LaunchedEffect(userProfile.statusUser) {
-        if (statusText.isEmpty() && userProfile.statusUser.isNotEmpty()) {
-            statusText = userProfile.statusUser
-        }
-    }
+
 
     // ── Main Layout ──
     Scaffold(
@@ -304,7 +299,6 @@ fun FirstScrinScreen(
                         statusText = statusText,
                         onStatusChange = { newText ->
                             Log.d(TAG_PROFILE, "Status change: " + newText)
-                            statusText = newText
                             statusError = !checkWord(newText)
                             if (!statusError && newText.isNotEmpty()) {
                                 Log.d(TAG_PROFILE, "Status save: saving to server")
@@ -314,7 +308,6 @@ fun FirstScrinScreen(
                             if (statusError) {
                                 scope.launch {
                                     delay(700)
-                                    statusText = ""
                                     statusError = false
                                 }
                             }
