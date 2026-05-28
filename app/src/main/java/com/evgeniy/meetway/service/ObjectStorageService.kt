@@ -2,6 +2,8 @@ package com.evgeniy.meetway.service
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
 import com.evgeniy.meetway.util.AppConfig
@@ -13,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -152,8 +155,43 @@ object ObjectStorageService {
                 Log.i(TAG, "📥 Downloading image: key=$key")
 
                 val bytes = getObject(key)
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     ?: throw IOException("Failed to decode bitmap from $key")
+
+                // Применяем EXIF ориентацию (iOS делает это автоматически, Android — нет)
+                try {
+                    val exif = ExifInterface(ByteArrayInputStream(bytes))
+                    val orientation = exif.getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                    val matrix = Matrix()
+                    when (orientation) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+                        ExifInterface.ORIENTATION_TRANSPOSE -> {
+                            matrix.preScale(-1f, 1f)
+                            matrix.postRotate(90f)
+                        }
+                        ExifInterface.ORIENTATION_TRANSVERSE -> {
+                            matrix.preScale(1f, -1f)
+                            matrix.postRotate(90f)
+                        }
+                    }
+                    if (orientation != ExifInterface.ORIENTATION_NORMAL) {
+                        val corrected = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+                        if (corrected != bitmap) {
+                            bitmap.recycle()
+                            bitmap = corrected
+                            Log.d(TAG, "🔄 EXIF orientation corrected: $orientation → ${bitmap.width}x${bitmap.height}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "⚠️ Не удалось прочитать EXIF: ${e.message}")
+                }
 
                 Log.i(TAG, "✅ Image downloaded: ${bitmap.width}x${bitmap.height}")
                 Result.success(bitmap)
