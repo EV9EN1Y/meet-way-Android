@@ -119,7 +119,7 @@ fun AllCountryScreenUserView(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 60.dp),
+                    .statusBarsPadding(),
                 contentPadding = PaddingValues(bottom = 80.dp)
             ) {
                 // ═══ 1. Profile Header: Avatar + Stats (iOS: Image("avatar") + текст) ═══

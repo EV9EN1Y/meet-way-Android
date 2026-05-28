@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.evgeniy.meetway.data.model.LocationInfo
 import com.evgeniy.meetway.data.model.LocatesUser
+import android.util.Log
 import com.evgeniy.meetway.data.model.Place
 import com.evgeniy.meetway.service.ObjectStorageService
 import com.evgeniy.meetway.ui.theme.AppColorScheme
@@ -89,7 +90,7 @@ fun PlasesScreen(
     navController: NavController,
     countryId: String = "",
     countryName: String = "",
-    profileViewModel: ProfileViewModel = viewModel(),
+    profileViewModel: ProfileViewModel = viewModel(LocalContext.current as androidx.activity.ComponentActivity),
     isOwner: Boolean = true
 ) {
     val appColors = LocalAppColors.current
@@ -170,6 +171,15 @@ fun PlasesScreen(
 
     // ─── Находим выбранную страну (аналог iOS viewModel.idPlase) ──
     val selectedLocation = activeLocales.arrayLocateInfo.find { it.id == countryId }
+    Log.d("PlasesScreen", "🔍 isOwner=$isOwner, countryId=$countryId, countryName=$countryName")
+    Log.d("PlasesScreen", "📦 activeLocales.count=${activeLocales.arrayLocateInfo.size}")
+    activeLocales.arrayLocateInfo.forEach { loc ->
+        Log.d("PlasesScreen", "  🏳️ country='${loc.country}' id='${loc.id}' places=${loc.place.size}")
+        loc.place.forEach { p ->
+            Log.d("PlasesScreen", "    📍 place='${p.place}' url='${p.url1.take(50)}'")
+        }
+    }
+    Log.d("PlasesScreen", "🎯 selectedLocation=${selectedLocation?.country} places=${selectedLocation?.place?.size}")
 
     // ─── Фон экрана ─────────────────────────────────────────────
     Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
@@ -664,15 +674,25 @@ private fun PlaceCard(
                     // Получаем Bitmap из ViewModel loadedImages или загружаем сами
                     var displayBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
+                    // Загружаем фото через ObjectStorageService (SigV4)
                     LaunchedEffect(place.url1) {
                         if (place.url1.isNotEmpty()) {
-                            val photoUuid = if (place.url1.startsWith("http")) {
-                                place.url1.substringAfterLast("/").removeSuffix(".jpg")
-                            } else place.url1
+                            val photoUuid = place.url1.substringAfterLast("/").removeSuffix(".jpg")
+                            // Извлекаем userId из URL: users/{userId}/{photoUuid}.jpg
+                            val parts = place.url1.split("/")
+                            val userId = if (parts.size >= 2) {
+                                parts[parts.size - 2] // userId перед photoUuid
+                            } else ""
+                            Log.d("PlaceCard", "📥 Загрузка фото: userId=$userId, photoUuid=$photoUuid")
                             val result = withContext(Dispatchers.IO) {
-                                ObjectStorageService.downloadImage(photoUuid, "ShWOosv5KHeuyvGlBnrGInRGzFv2") // fallback
+                                ObjectStorageService.downloadImage(photoUuid, userId)
                             }
-                            result.onSuccess { bitmap -> displayBitmap = bitmap }
+                            result.onSuccess { bitmap ->
+                                displayBitmap = bitmap
+                                Log.d("PlaceCard", "✅ Фото загружено: ${bitmap.width}x${bitmap.height}")
+                            }.onFailure { e ->
+                                Log.e("PlaceCard", "❌ Ошибка загрузки фото: ${e.message}")
+                            }
                         }
                     }
 

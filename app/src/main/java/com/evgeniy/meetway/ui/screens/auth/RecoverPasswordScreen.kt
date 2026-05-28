@@ -76,7 +76,7 @@ fun RecoverPasswordScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(20.dp)
-                .padding(top = 60.dp),
+                .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // iOS: Text("UJOIN") с padding(.bottom, 300)

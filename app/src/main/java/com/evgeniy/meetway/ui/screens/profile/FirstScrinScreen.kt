@@ -52,9 +52,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.evgeniy.meetway.data.model.GoalCell
 import com.evgeniy.meetway.data.model.UserDataCellsInfo
+import com.evgeniy.meetway.navigation.Screen
 import com.evgeniy.meetway.data.model.LocationInfo
 import com.evgeniy.meetway.data.model.Place
 import com.evgeniy.meetway.data.model.UserDataProfile
+import com.evgeniy.meetway.service.ObjectStorageService
 import com.evgeniy.meetway.ui.theme.AppColorScheme
 import com.evgeniy.meetway.ui.theme.LocalAppColors
 import com.evgeniy.meetway.viewmodel.ProfileViewModel
@@ -262,7 +264,7 @@ fun FirstScrinScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 60.dp),
+                    .statusBarsPadding(),
                 contentPadding = PaddingValues(bottom = 80.dp)
             ) {
                 // ═══ 1. Profile Header: Avatar + Stats ═══
@@ -364,10 +366,11 @@ fun FirstScrinScreen(
                     item {
                         CountrySection(
                             countries = countriesList,
-                            countryImages = countryImages,
                             appColors = appColors,
                             onCountryTap = { locat ->
-                                navController.navigate("places")
+                                navController.navigate(
+                                    Screen.Plases.createRoute(locat.id, locat.country)
+                                )
                             },
                             onCountrySettings = { locat ->
                                 editCountryId = locat.id
@@ -1127,7 +1130,6 @@ private fun CellBadge(
 @Composable
 private fun CountrySection(
     countries: List<LocationInfo>,
-    countryImages: MutableMap<String, Bitmap?>,
     appColors: AppColorScheme,
     onCountryTap: (LocationInfo) -> Unit,
     onCountrySettings: (LocationInfo) -> Unit,
@@ -1150,7 +1152,6 @@ private fun CountrySection(
         countries.forEach { locat ->
             CountryCard(
                 location = locat,
-                countryImages = countryImages,
                 appColors = appColors,
                 onTap = { onCountryTap(locat) },
                 onSettings = { onCountrySettings(locat) },
@@ -1163,12 +1164,12 @@ private fun CountrySection(
 @Composable
 private fun CountryCard(
     location: LocationInfo,
-    countryImages: MutableMap<String, Bitmap?>,
     appColors: AppColorScheme,
     onTap: () -> Unit,
     onSettings: () -> Unit,
     profileViewModel: ProfileViewModel
 ) {
+    val context = LocalContext.current
     // Подсчет мест в стране
     val placesInCountry = location.place.size
 
@@ -1197,23 +1198,55 @@ private fun CountryCard(
                         .clickable { onTap() },
                     contentAlignment = Alignment.BottomStart
                 ) {
+                    // Загружаем фото первого места через ObjectStorageService (SigV4)
                     val firstPlace = location.place.firstOrNull()
-                    val imageBitmap = firstPlace?.let { countryImages[it.idPlace] }
+                    
+                    var countryPhoto by remember(firstPlace?.url1) { mutableStateOf<Bitmap?>(null) }
+                    
+                    LaunchedEffect(firstPlace?.url1) {
+                        val url = firstPlace?.url1
+                        if (!url.isNullOrEmpty()) {
+                            val photoUuid = url.substringAfterLast("/").removeSuffix(".jpg")
+                            val parts = url.split("/")
+                            val userId = if (parts.size >= 2) {
+                                parts[parts.size - 2]
+                            } else ""
+                            Log.d("CountryCard", "📥 Загрузка фото страны: userId=$userId, uuid=$photoUuid")
+                            val result = withContext(Dispatchers.IO) {
+                                ObjectStorageService.downloadImage(photoUuid, userId)
+                            }
+                            result.onSuccess { bitmap ->
+                                countryPhoto = bitmap
+                                Log.d("CountryCard", "✅ Фото страны загружено: ${bitmap.width}x${bitmap.height}")
+                            }.onFailure { e ->
+                                Log.e("CountryCard", "❌ Ошибка фото страны: ${e.message}")
+                            }
+                        }
+                    }
 
-                    if (imageBitmap != null) {
+                    if (countryPhoto != null) {
                         Image(
-                            bitmap = imageBitmap.asImageBitmap(),
+                            bitmap = countryPhoto!!.asImageBitmap(),
                             contentDescription = "Фото",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
-                    } else {
+                    } else if (!firstPlace?.url1.isNullOrEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize()
                                 .background(Color.Gray.copy(alpha = 0.2f)),
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(40.dp), color = Color.Gray)
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize()
+                                .background(Color.Gray.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null,
+                                modifier = Modifier.size(40.dp), tint = Color.Gray)
                         }
                     }
 
