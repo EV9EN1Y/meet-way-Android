@@ -260,84 +260,76 @@ fun FirstScrinScreen(
                 .padding(padding)
                 .background(Color.White)
         ) {
-            // ── Основной контент ──
+            Column(modifier = Modifier.fillMaxSize()) {
+                // ═══ FIXED TOP: Profile Header + Status + Tab Selector ═══
+                Column(modifier = Modifier.statusBarsPadding()) {
+                ProfileHeaderSection(
+                    avatarBitmap = myAvatar,
+                    profile = userProfile,
+                    onAvatarClick = {
+                        if (myAvatar != null) showFullscreenAvatar = true
+                        else avatarPickerLauncher.launch("image/*")
+                    },
+                    onEditPhotoClick = { avatarPickerLauncher.launch("image/*") },
+                    places = placesCount,
+                    wins = winsCount,
+                    goals = goalsCount,
+                    rating = userProfile.rating,
+                    appColors = appColors,
+                    showInfoUser = showInfoUser,
+                    onInfoToggle = { showInfoUser = !showInfoUser },
+                    onInfoAlert = { alertShowInfo = true },
+                    profileDaysAgo = profileDaysAgo,
+                    profileComplaints = userProfile.countComplaint,
+                    profileActions = userProfile.countActions,
+                    showOnboarding0 = onboardStep == 0,
+                    onDismissOnboarding0 = { onboardStep = 1; onboardPrefs.edit().putInt("onboard_step", 1).apply() },
+                    showOnboarding1 = onboardStep == 1,
+                    onDismissOnboarding1 = { onboardStep = 2; onboardPrefs.edit().putInt("onboard_step", 2).apply() }
+                )
+
+                StatusSection(
+                    statusText = statusText,
+                    onStatusChange = { newText ->
+                        Log.d(TAG_PROFILE, "Status change: " + newText)
+                        statusError = !checkWord(newText)
+                        if (!statusError && newText.isNotEmpty()) {
+                            Log.d(TAG_PROFILE, "Status save: saving to server")
+                            profileViewModel.updateStatus(newText)
+                            profileViewModel.saveToServer()
+                        }
+                        if (statusError) {
+                            scope.launch {
+                                delay(700)
+                                statusError = false
+                            }
+                        }
+                    },
+                    showError = statusError,
+                    appColors = appColors
+                )
+
+                SkillTabSelector(
+                    selectedTab = selectedTab,
+                    onTabSelected = { tabIndex ->
+                        selectedTab = tabIndex
+                        if (tabIndex == 1) {
+                            showCardSection = false
+                            showCountrySection = true
+                        } else {
+                            showCardSection = true
+                            showCountrySection = false
+                        }
+                    },
+                    appColors = appColors
+                )
+            }
+
+            // ═══ SCROLLABLE: Goal Cells / Countries ═══
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = 80.dp)
             ) {
-                // ═══ 1. Profile Header: Avatar + Stats ═══
-                item {
-                    ProfileHeaderSection(
-                        avatarBitmap = myAvatar,
-                        profile = userProfile,
-                        onAvatarClick = {
-                            if (myAvatar != null) showFullscreenAvatar = true
-                            else avatarPickerLauncher.launch("image/*")
-                        },
-                        onEditPhotoClick = { avatarPickerLauncher.launch("image/*") },
-                        places = placesCount,
-                        wins = winsCount,
-                        goals = goalsCount,
-                        rating = userProfile.rating,
-                        appColors = appColors,
-                        showInfoUser = showInfoUser,
-                        onInfoToggle = { showInfoUser = !showInfoUser },
-                        onInfoAlert = { alertShowInfo = true },
-                        profileDaysAgo = profileDaysAgo,
-                        profileComplaints = userProfile.countComplaint,
-                        profileActions = userProfile.countActions,
-                        showOnboarding0 = onboardStep == 0,
-                        onDismissOnboarding0 = { onboardStep = 1; onboardPrefs.edit().putInt("onboard_step", 1).apply() },
-                        showOnboarding1 = onboardStep == 1,
-                        onDismissOnboarding1 = { onboardStep = 2; onboardPrefs.edit().putInt("onboard_step", 2).apply() }
-                    )
-                }
-
-                // ═══ 2. Status ═══
-                item {
-                    StatusSection(
-                        statusText = statusText,
-                        onStatusChange = { newText ->
-                            Log.d(TAG_PROFILE, "Status change: " + newText)
-                            statusError = !checkWord(newText)
-                            if (!statusError && newText.isNotEmpty()) {
-                                Log.d(TAG_PROFILE, "Status save: saving to server")
-                                profileViewModel.updateStatus(newText)
-                                profileViewModel.saveToServer()
-                            }
-                            if (statusError) {
-                                scope.launch {
-                                    delay(700)
-                                    statusError = false
-                                }
-                            }
-                        },
-                        showError = statusError,
-                        appColors = appColors
-                    )
-                }
-
-                // ═══ 3. Tab Selector ═══
-                item {
-                    SkillTabSelector(
-                        selectedTab = selectedTab,
-                        onTabSelected = { tabIndex ->
-                            selectedTab = tabIndex
-                            if (tabIndex == 1) {
-                                showCardSection = false
-                                showCountrySection = true
-                            } else {
-                                showCardSection = true
-                                showCountrySection = false
-                            }
-                        },
-                        appColors = appColors
-                    )
-                }
-
-                // ═══ 4. Goal Cells Grid (BigCardView) ═══
                 if (showCardSection) {
                     item {
                         GoalCellGrid(
@@ -361,7 +353,6 @@ fun FirstScrinScreen(
                     }
                 }
 
-                // ═══ 5. Countries Section ═══
                 if (showCountrySection) {
                     item {
                         CountrySection(
@@ -390,6 +381,7 @@ fun FirstScrinScreen(
 
                 item { Spacer(modifier = Modifier.height(16.dp)) }
             }
+        }
 
             // ── Overlay: Loading ──
             if (isLoading) {
@@ -956,9 +948,9 @@ private fun TabButton(
         modifier = Modifier.clickable { onClick() }.padding(8.dp)
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(25.dp),
-            tint = if (isSelected) appColors.btnBigBackG else Color.Gray)
+            tint = if (isSelected) appColors.btnBigBackG else Color.Black)
         Text(label, fontSize = 12.sp,
-            color = if (isSelected) appColors.btnBigBackG else Color.Gray)
+            color = if (isSelected) appColors.btnBigBackG else Color.Black)
     }
 }
 
@@ -1056,28 +1048,25 @@ private fun BigCardView(
                 .fillMaxWidth()
                 .height(160.dp)
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            cellColor.copy(alpha = opacity),
-                            Color.Black.copy(alpha = 0.5f)
-                        )
-                    ),
+                    cellColor.copy(alpha = opacity),
                     RoundedCornerShape(24.dp)
                 )
         ) {
+            // Заголовок
             Text(cell.title, modifier = Modifier.padding(start = 6.dp, top = 10.dp, end = 6.dp),
                 fontSize = 18.sp, fontWeight = FontWeight.Bold, color = appColors.bigCardJobForeTopG,
-                maxLines = 3)
+                maxLines = 2)
 
+            // Описание — сразу под заголовком, широкая, мелкий шрифт
             if (cell.description.isNotEmpty()) {
-                Text(cell.description, modifier = Modifier.padding(start = 6.dp, top = 36.dp, end = 6.dp),
-                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = appColors.bigCardJobForeDownG,
-                    maxLines = 5)
+                Text(cell.description, modifier = Modifier.padding(start = 4.dp, top = 52.dp, end = 4.dp),
+                    fontSize = 11.sp, fontWeight = FontWeight.Medium, color = appColors.bigCardJobForeDownG,
+                    maxLines = 5, lineHeight = 14.sp)
             }
 
-            // Трофей + Цель (правый нижний угол)
+            // Трофей + Цель (правый нижний угол) — смещаем влево/вверх
             Row(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 4.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CellBadge(Icons.Default.EmojiEvents, cell.numbWin, 25.dp, appColors.bigCardJobWin, appColors)
@@ -1085,16 +1074,16 @@ private fun BigCardView(
                 CellBadge(Icons.Default.MyLocation, cell.numbGoal, 27.dp, appColors.bigCardJobScope, appColors)
             }
 
-            // Шестерёнка настроек
+            // Шестерёнка настроек (левый нижний угол)
             Icon(
                 Icons.Default.Settings,
                 contentDescription = "Настройки",
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.BottomStart)
                     .padding(6.dp)
                     .size(22.dp)
                     .clickable { onSettingsTap() },
-                tint = appColors.bigCardJobScope
+                tint = Color.White.copy(alpha = 0.7f)
             )
         }
     }
@@ -1295,22 +1284,14 @@ private fun BottomTabBar(
             .height(80.dp),
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         color = appColors.barFont,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+        shadowElevation = 8.dp
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TabBarButton(Icons.Default.PhotoLibrary, "Лента", { onTabSelected(0) }, appColors)
-            TabBarButton(Icons.Default.Chat, "Чаты", { onTabSelected(1) }, appColors)
-
-            // Центральная +
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Центральная + — строго по центру экрана
             Box(
                 modifier = Modifier
                     .size(60.dp)
-                    .offset(y = (-10).dp)
+                    .align(Alignment.Center)
                     .background(appColors.barSelectBackG, CircleShape)
                     .clickable { onPlusClick() },
                 contentAlignment = Alignment.Center
@@ -1319,8 +1300,31 @@ private fun BottomTabBar(
                     modifier = Modifier.size(36.dp), tint = appColors.barIconForeG)
             }
 
-            TabBarButton(Icons.Default.Search, "Поиск", { onTabSelected(3) }, appColors)
-            TabBarButton(Icons.Default.Settings, "Настройки", { onTabSelected(4) }, appColors)
+            // Левая половина: Лента — Чаты
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth(0.5f)
+                    .padding(start = 24.dp, end = 30.dp)
+                    .align(Alignment.CenterStart),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TabBarButton(Icons.Default.PhotoLibrary, "Лента", { onTabSelected(0) }, appColors)
+                TabBarButton(Icons.Default.Chat, "Чаты", { onTabSelected(1) }, appColors)
+            }
+
+            // Правая половина: Поиск — Настройки
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth(0.5f)
+                    .padding(start = 30.dp, end = 24.dp)
+                    .align(Alignment.CenterEnd),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TabBarButton(Icons.Default.Search, "Поиск", { onTabSelected(3) }, appColors)
+                TabBarButton(Icons.Default.Settings, "Настройки", { onTabSelected(4) }, appColors)
+            }
         }
     }
 }

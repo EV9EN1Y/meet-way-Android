@@ -258,18 +258,38 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     fun addCard(title: String, description: String, type: String) {
         val current = _cellAllInfo.value.toMutableList()
-        val cell = GoalCell(
-            title = title, description = description, progress = "0",
-            color = _currentThemeColor.value, opacity = "0.9",
-            url = "", url2 = "", imd = java.util.UUID.randomUUID().toString(),
-            numbWin = 0, numbGoal = 0, identType = type
+        // iOS: добавляет НОВУЮ категорию с заголовком + 3 шага
+        // Аналог: self.cellAllInfo.append([[GoalCell(title:type:)], [шаг 1], [шаг 2], [шаг 3]])
+        val newCategory = listOf(
+            listOf(GoalCell(
+                title = title, description = description, progress = "50",
+                color = _currentThemeColor.value.takeIf { it.isNotEmpty() } ?: "yellow",
+                opacity = "1", url = "1qq", url2 = "2qq",
+                imd = java.util.UUID.randomUUID().toString(),
+                numbWin = 0, numbGoal = 0, identType = type
+            )),
+            listOf(GoalCell(
+                title = "шаг 1", description = " way step by step", progress = "99",
+                color = "yellow", opacity = "0.9",
+                url = "", url2 = "ссылка на фото", imd = "5",
+                numbWin = 0, numbGoal = 1, identType = ""
+            )),
+            listOf(GoalCell(
+                title = "шаг 2", description = " step by step", progress = "98",
+                color = "yellow", opacity = "0.8",
+                url = "ссылка на фото", url2 = "", imd = "6",
+                numbWin = 0, numbGoal = 1, identType = ""
+            )),
+            listOf(GoalCell(
+                title = "шаг 3", description = "About way step by step", progress = "71",
+                color = "yellow", opacity = "0.9",
+                url = "ссылка на фото", url2 = "", imd = "7",
+                numbWin = 0, numbGoal = 1, identType = ""
+            ))
         )
-        if (current.isNotEmpty() && current[0].isNotEmpty()) {
-            val category = current[0].toMutableList()
-            category.add(listOf(cell))
-            current[0] = category
-            _cellAllInfo.value = current
-        }
+        current.add(newCategory)
+        _cellAllInfo.value = current
+        Log.i(TAG, "✅ Карточка добавлена: type=$type, title=$title, всего категорий=${_cellAllInfo.value.size}")
     }
 
     /**
