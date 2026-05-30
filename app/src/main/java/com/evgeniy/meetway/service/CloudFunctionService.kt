@@ -17,6 +17,9 @@ import okhttp3.RequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * ПОЛНЫЙ ПОРТ YandexDBManager.swift (Swift ~4826 + JS server-side).
@@ -41,7 +44,7 @@ object CloudFunctionService {
     private const val TAG = "CloudFunctionService"
     private const val BASE_URL = AppConfig.YANDEX_CLOUD_FUNCTIONS_URL
     private const val JWT_CACHE_DURATION_MS = 7200_000L // 2 часа (как в iOS)
-    private const val MAX_RETRIES = 3  // как в iOS executeWithRetry
+    private const val MAX_RETRIES = 5  // как в iOS executeWithRetry
 
     private val gson = Gson()
     private val client = OkHttpClient.Builder()
@@ -105,6 +108,10 @@ object CloudFunctionService {
         return getJwtForBackground() != null
     }
 
+    // 🔥 Сигнал для UI — требуется полная переавторизация через OAuth
+    private val _onReAuthRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val onReAuthRequired: SharedFlow<Unit> = _onReAuthRequired.asSharedFlow()
+
     /** Разлогиниться (iOS: logout) */
     fun logout() {
         clearJwtCache()
@@ -146,10 +153,22 @@ object CloudFunctionService {
                 Log.i(TAG, "📤 RAW RESPONSE [$action] (attempt $attempt): code=${response.code}, body=$bodyPreview")
 
                 if (response.code == 401) {
-                    // 🔥 JWT невалидный — очищаем кэш, не ретраим (смысла нет)
-                    Log.w(TAG, "🔥 JWT INVALID [${action}], очищаем кэш — требуется перелогин")
+                    Log.w(TAG, "🔥 JWT INVALID [${action}] (attempt $attempt/$MAX_RETRIES)")
                     if (body != null) Log.e(TAG, "❌ ERROR BODY [$action]: $body")
+                    
+                    if (attempt < MAX_RETRIES) {
+                        // Просто ретраим — как в iOS: несколько попыток при неудаче
+                        val delay = (attempt * 500L).coerceAtMost(2000L)
+                        Log.i(TAG, "⏳ Повторная попытка $action через ${delay}ms...")
+                        clearJwtCache()
+                        Thread.sleep(delay)
+                        continue
+                    }
+                    
+                    Log.w(TAG, "🔥 Все $MAX_RETRIES попыток исчерпаны — требуется перелогин")
                     clearJwtCache()
+                    // Сигнал UI — нужна полная переавторизация через Яндекс
+                    _onReAuthRequired.tryEmit(Unit)
                     return@withContext Result.failure(Exception("JWT_INVALID"))
                 }
 
