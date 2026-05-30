@@ -25,8 +25,6 @@ import androidx.navigation.compose.rememberNavController
 import com.evgeniy.meetway.data.remote.ApiService
 import com.evgeniy.meetway.data.local.SecureStorage
 import com.evgeniy.meetway.navigation.MeetWayNavGraph
-import com.evgeniy.meetway.service.CloudFunctionService
-import com.evgeniy.meetway.service.YandexAuthService
 import com.evgeniy.meetway.ui.theme.MeetWayTheme
 import com.evgeniy.meetway.viewmodel.ProfileViewModel
 import kotlinx.coroutines.*
@@ -71,11 +69,6 @@ class MainActivity : ComponentActivity() {
         // ── 3. LIFECYCLE ──
         // iOS: scenePhase в ContentView + handleScenePhaseChange
         setupLifecycleObserver()
-
-        // ── 3.5. АВТОМАТИЧЕСКАЯ ПЕРЕАВТОРИЗАЦИЯ ──
-        // iOS: при неудачном JWT YandexLoginSDK сам открывает OAuth
-        // Android: ловим сигнал из CloudFunctionService → Chrome Custom Tabs
-        observeReAuth()
 
         // ── 4. DEEP LINK ──
         // iOS: application(_:open:url:options:) в AppDelegate
@@ -394,21 +387,6 @@ class MainActivity : ComponentActivity() {
                     Log.e(TAG, "❌ Ошибка retry: ${e.message}", e)
                     sendAppBroadcast("com.evgeniy.meetway.NAVIGATE_TO_WELCOME")
                 }
-            }
-        }
-    }
-
-    /**
-     * Наблюдатель сигнала переавторизации из CloudFunctionService.
-     * iOS аналог: YandexLoginSDK.shared.authorize() при неудачном JWT.
-     * При 401 после всех попыток — автоматически открывает Chrome Custom Tabs.
-     */
-    private fun observeReAuth() {
-        CoroutineScope(Dispatchers.Main).launch {
-            CloudFunctionService.onReAuthRequired.collect {
-                Log.i(TAG, "🔄 CloudFunctionService требует переавторизации, открываем OAuth...")
-                // Полная переавторизация через Яндекс — как iOS делает с authorize()
-                YandexAuthService.startLogin(this@MainActivity)
             }
         }
     }

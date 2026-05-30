@@ -374,29 +374,39 @@ class FeedViewModel(application: Application) : AndroidViewModel(application) {
         Log.i(TAG, "📤 postId=\"$postId\", emoji=\"$emoji\"")
 
         val userId = myId
+        if (userId.isEmpty()) {
+            Log.w(TAG, "❌ Не удалось получить yandex_id из JWT")
+            return
+        }
 
-        // ═══ Оптимистичное обновление (iOS: делает это сначала) ═══
+        // ═══ Оптимистичное обновление (как в iOS: "true"/"false") ═══
         val goalUpdated = _goalPosts.value.map { post ->
             if (post.idPost == postId) {
                 val reactions = post.reactionsInfo.toMutableMap()
-                if (reactions.containsKey(userId) && reactions[userId] == emoji) {
-                    reactions.remove(userId)
+                val currentCount = post.countReactions.toIntOrNull() ?: 0
+                if (reactions[userId] == "true") {
+                    // ❌ УБИРАЕМ ЛАЙК (как iOS/сервер: устанавливаем "false")
+                    reactions[userId] = "false"
+                    post.copy(reactionsInfo = reactions, countReactions = maxOf(0, currentCount - 1).toString())
                 } else {
-                    reactions[userId] = emoji
+                    // ✅ СТАВИМ ЛАЙК (как iOS/сервер: устанавливаем "true")
+                    reactions[userId] = "true"
+                    post.copy(reactionsInfo = reactions, countReactions = (currentCount + 1).toString())
                 }
-                post.copy(reactionsInfo = reactions, countReactions = reactions.size.toString())
             } else post
         }
 
         val actionUpdated = _actionPosts.value.map { post ->
             if (post.idPost == postId) {
                 val reactions = post.reactionsInfo.toMutableMap()
-                if (reactions.containsKey(userId) && reactions[userId] == emoji) {
-                    reactions.remove(userId)
+                val currentCount = post.countReactions.toIntOrNull() ?: 0
+                if (reactions[userId] == "true") {
+                    reactions[userId] = "false"
+                    post.copy(reactionsInfo = reactions, countReactions = maxOf(0, currentCount - 1).toString())
                 } else {
-                    reactions[userId] = emoji
+                    reactions[userId] = "true"
+                    post.copy(reactionsInfo = reactions, countReactions = (currentCount + 1).toString())
                 }
-                post.copy(reactionsInfo = reactions, countReactions = reactions.size.toString())
             } else post
         }
 
@@ -744,10 +754,13 @@ class FeedViewModel(application: Application) : AndroidViewModel(application) {
                 if (parts.size == 3) {
                     val payload = String(Base64.decode(parts[1], Base64.URL_SAFE))
                     val json = JsonParser.parseString(payload).asJsonObject
-                    json.get("sub")?.asString ?: "current_user"
-                } else "current_user"
-            } catch (_: Exception) { "current_user" }
-        } ?: "current_user"
+                    // Сервер пишет yandex_id (не sub) — см. server.js: payload.yandex_id
+                    json.get("yandex_id")?.asString
+                        ?: json.get("sub")?.asString
+                        ?: ""
+                } else ""
+            } catch (_: Exception) { "" }
+        } ?: ""
 
     // ────────────────────────────────────────────────────────────────────
     // ╔══════════════════════════════════════════════════════════════════╗

@@ -17,9 +17,6 @@ import okhttp3.RequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * ПОЛНЫЙ ПОРТ YandexDBManager.swift (Swift ~4826 + JS server-side).
@@ -108,10 +105,6 @@ object CloudFunctionService {
         return getJwtForBackground() != null
     }
 
-    // 🔥 Сигнал для UI — требуется полная переавторизация через OAuth
-    private val _onReAuthRequired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val onReAuthRequired: SharedFlow<Unit> = _onReAuthRequired.asSharedFlow()
-
     /** Разлогиниться (iOS: logout) */
     fun logout() {
         clearJwtCache()
@@ -167,8 +160,6 @@ object CloudFunctionService {
                     
                     Log.w(TAG, "🔥 Все $MAX_RETRIES попыток исчерпаны — требуется перелогин")
                     clearJwtCache()
-                    // Сигнал UI — нужна полная переавторизация через Яндекс
-                    _onReAuthRequired.tryEmit(Unit)
                     return@withContext Result.failure(Exception("JWT_INVALID"))
                 }
 

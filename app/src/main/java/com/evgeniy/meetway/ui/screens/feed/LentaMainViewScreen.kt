@@ -1029,17 +1029,19 @@ private fun GoalAchievementPostCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Реакция (лайк)
-                var isReacted by remember(post.reactionsInfo) {
-                    mutableStateOf(post.reactionsInfo.containsKey("current_user"))
+                // Реакция (лайк) — используем реальный yandex_id вместо "current_user"
+                val currentUserId = feedViewModel.myId
+                var isReacted by remember(post.reactionsInfo, currentUserId) {
+                    mutableStateOf(currentUserId.isNotEmpty() && post.reactionsInfo.containsKey(currentUserId))
                 }
-                var reactionType by remember(post.reactionsInfo) {
+                var reactionType by remember(post.reactionsInfo, currentUserId) {
                     mutableStateOf(
-                        if (post.reactionsInfo.containsKey("current_user")) post.reactionsInfo["current_user"] else null
+                        if (currentUserId.isNotEmpty() && post.reactionsInfo.containsKey(currentUserId))
+                            post.reactionsInfo[currentUserId] else null
                     )
                 }
 
-                val reactionIcon = if (isReacted && reactionType == "heart") Icons.Default.Favorite
+                val reactionIcon = if (isReacted && reactionType == "true") Icons.Default.Favorite
                     else Icons.Default.FavoriteBorder
                 val reactionColor = if (isReacted) Color(0xFFE53935) else Color.Gray
 
@@ -1308,8 +1310,8 @@ private fun ActionPostCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                var isReacted by remember(post.reactionsInfo) {
-                    mutableStateOf(post.reactionsInfo.containsKey("current_user"))
+                var isReacted by remember(post.reactionsInfo, feedViewModel.myId) {
+                    mutableStateOf(feedViewModel.myId.isNotEmpty() && post.reactionsInfo.containsKey(feedViewModel.myId))
                 }
 
                 IconButton(onClick = {
