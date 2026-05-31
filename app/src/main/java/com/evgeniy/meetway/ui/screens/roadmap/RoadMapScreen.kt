@@ -200,9 +200,9 @@ fun RoadMapScreen(
             val hasData = currentCategoryCells.isNotEmpty() &&
                 currentCategoryCells.any { col -> col.any { it.title.isNotEmpty() } }
             if (hasData && currentCategoryCells.size >= 2) {
-                Box(
+                Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
                         .verticalScroll(rememberScrollState())
                 ) {
                     Row(
@@ -248,10 +248,10 @@ fun RoadMapScreen(
                     }
                 }
             } else {
-                // Пустое состояние
+                // Пустое состояние — занимает остаток
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
                         .padding(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -264,8 +264,10 @@ fun RoadMapScreen(
                 }
             }
 
+            // Кнопки "+" — всегда внизу, НЕ в скролле
             Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 4.dp)
                     .background(
                         appColors.btnTopBackScreen.copy(alpha = 0.3f),
