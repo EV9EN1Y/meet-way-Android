@@ -197,8 +197,8 @@ fun LisAfterSearchScreen(
                                 Log.i("LisAfterSearch", "id пользователя ${user.id}")
 
                                 // Устанавливаем ID выбранного пользователя
-                                // FirstScreenUserView будет использовать SearchDataHolder.selectedUserId
-                                SearchDataHolder.selectedUserId = user.id
+                                // iOS: person.id = yandex_id — используем yandexId для загрузки профиля!
+                                SearchDataHolder.selectedUserId = user.yandexId.ifEmpty { user.id }
 
                                 navController.navigate("first_screen_user_view") {
                                     launchSingleTop = true

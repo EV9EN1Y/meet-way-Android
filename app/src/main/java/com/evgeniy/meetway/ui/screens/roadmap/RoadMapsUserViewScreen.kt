@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.ComponentActivity
 import androidx.navigation.NavController
 import com.evgeniy.meetway.data.model.GoalCell
 import com.evgeniy.meetway.ui.theme.AppColorScheme
@@ -54,7 +55,7 @@ import com.evgeniy.meetway.viewmodel.ProfileViewModel
 fun RoadMapsUserViewScreen(
     navController: NavController,
     categoryIndex: Int = 0,
-    profileViewModel: ProfileViewModel = viewModel()
+    profileViewModel: ProfileViewModel = viewModel(LocalContext.current as ComponentActivity)
 ) {
     val appColors = LocalAppColors.current
     val context = LocalContext.current
@@ -158,56 +159,40 @@ fun RoadMapsUserViewScreen(
                 }
             }
 
+            // ─── Скролл с карточками (3 колонки, read-only как RoadMap) ───
             Column(modifier = Modifier.weight(1f)) {
-                if (currentCategoryCells.size >= 4) {
-                    if (currentCategoryCells.size > 1) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
+                val hasData = currentCategoryCells.isNotEmpty() &&
+                    currentCategoryCells.any { col -> col.any { it.title.isNotEmpty() } }
+                if (hasData && currentCategoryCells.size >= 2) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.Top
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                for (colIdx in 1 until minOf(4, currentCategoryCells.size)) {
-                                    val column = currentCategoryCells[colIdx]
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        column.forEachIndexed { cellIdx, cell ->
-                                            AlienRoadMapCell(
-                                                cell = cell,
-                                                appColors = appColors,
-                                                cellColors = cellColorMap,
-                                                onTap = {
-                                                    val vibrator = context.getSystemService(
-                                                        Context.VIBRATOR_SERVICE
-                                                    ) as? Vibrator
-                                                    vibrator?.vibrate(
-                                                        VibrationEffect.createOneShot(
-                                                            10,
-                                                            VibrationEffect.DEFAULT_AMPLITUDE
-                                                        )
-                                                    )
-                                                    detailTitle = cell.title
-                                                    detailDescription = cell.description
-                                                    showDetailOverlay = true
-                                                }
-                                            )
-
-                                            if (cellIdx < column.size - 1) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(3.dp)
-                                                        .height(20.dp)
-                                                        .background(Color.Black.copy(alpha = 0.5f))
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
+                            for (colIdx in 1 until minOf(4, currentCategoryCells.size)) {
+                                val column = currentCategoryCells[colIdx]
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    column.forEach { cell ->
+                                        AlienRoadMapCell(
+                                            cell = cell,
+                                            appColors = appColors,
+                                            cellColors = cellColorMap,
+                                            onTap = {
+                                                detailTitle = cell.title
+                                                detailDescription = cell.description
+                                                showDetailOverlay = true
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Spacer(modifier = Modifier.height(10.dp))
                                     }
                                 }
                             }
@@ -215,7 +200,9 @@ fun RoadMapsUserViewScreen(
                     }
                 } else {
                     Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(32.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -437,18 +424,18 @@ private fun AlienRoadMapCell(
     cell: GoalCell,
     appColors: AppColorScheme,
     cellColors: Map<String, Color>,
-    onTap: () -> Unit
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val progress = cell.progress.toFloatOrNull() ?: 0f
     val isComplete = progress >= 95f
     val cellColor = cellColors[cell.color] ?: cellColors["cyan"] ?: Color(0xFF00BCD4)
-    val cellWidth = 140.dp
-    val cellHeight = 140.dp
 
     Card(
-        modifier = Modifier
-            .width(cellWidth)
-            .height(cellHeight)
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .height(140.dp)
             .padding(vertical = 5.dp)
             .clickable { onTap() },
         shape = RoundedCornerShape(20.dp),

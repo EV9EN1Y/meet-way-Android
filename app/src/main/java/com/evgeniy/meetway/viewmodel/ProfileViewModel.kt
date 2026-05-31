@@ -107,6 +107,21 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     } else {
                         _alienLocales.value = LocatesUser(arrayLocateInfo = LocatesUser.defaultLocations())
                     }
+                    
+                    // Подсчёт метрик (iOS: countNumbWinAndGoal)
+                    _alienWinsCount.value = userData.cells?.sumOf { cat -> cat.sumOf { row -> row.count { it.numbWin > 0 } } } ?: 0
+                    _alienGoalsCount.value = userData.cells?.sumOf { cat -> cat.sumOf { row -> row.count { it.numbGoal > 0 } } } ?: 0
+                    _alienPlacesCount.value = userData.locales?.sumOf { it.place.size } ?: 0
+                    
+                    // Загрузка аватарки
+                    val avatarUrl = userData.profile?.avatar
+                    if (!avatarUrl.isNullOrEmpty() && avatarUrl != "ссылка на фото") {
+                        val photoUuid = avatarUrl.substringAfterLast("/").removeSuffix(".jpg")
+                        val avatarResult = ObjectStorageService.downloadImage(photoUuid, uid)
+                        avatarResult.onSuccess { bitmap ->
+                            _alienAvatar.value = bitmap
+                        }
+                    }
                 }.onFailure { e ->
                     Log.w(TAG, "CloudFunctionService.getUserData failed: ${e.message}")
                     // Fallback на Firebase

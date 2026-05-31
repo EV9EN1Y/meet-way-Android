@@ -610,6 +610,7 @@ object CloudFunctionService {
                 
                 SearchUserResult(
                     id = u.optString("uid"),
+                    yandexId = u.optString("yandex_id"),
                     name = u.optString("name"),
                     profession = profileObj?.optString("profession", "") ?: "",
                     profession2 = u.optString("profession2", ""),
@@ -637,6 +638,7 @@ object CloudFunctionService {
 
     data class SearchUserResult(
         val id: String,
+        val yandexId: String = "", // yandex_id для запроса профиля (iOS: person.id = yandex_id)
         val name: String = "",
         val profession: String = "",
         val profession2: String = "",

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,11 +47,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.ComponentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.evgeniy.meetway.data.model.GoalCell
 import com.evgeniy.meetway.data.model.LocationInfo
 import com.evgeniy.meetway.data.model.Place
+import com.evgeniy.meetway.data.local.SecureStorage
 import com.evgeniy.meetway.data.model.UserDataProfile
 import com.evgeniy.meetway.ui.theme.AppColorScheme
 import com.evgeniy.meetway.ui.theme.LocalAppColors
@@ -77,7 +80,7 @@ import kotlin.math.roundToInt
 @Composable
 fun FirstScreenUserView(
     navController: NavController,
-    profileViewModel: ProfileViewModel = viewModel()
+    profileViewModel: ProfileViewModel = viewModel(LocalContext.current as ComponentActivity)
 ) {
     val appColors = LocalAppColors.current
     val scope = rememberCoroutineScope()
@@ -237,13 +240,13 @@ fun FirstScreenUserView(
                                 showCardSection = false
                                 showCountrySection = true
                             } else if (tabIndex == 3) {
-                                // Chat — переход в чат
+                                // Chat — открыть чат с этим пользователем (как в iOS)
                                 showCardSection = false
                                 showCountrySection = false
-                                // Вызываем переход в чат
-                                scope.launch {
-                                    profileViewModel.loadAlienUserData(alienUid)
-                                    navController.navigate("chats?userId=$alienUid")
+                                val myId = SecureStorage.getMyId() ?: ""
+                                if (myId.isNotEmpty() && alienUid.isNotEmpty()) {
+                                    val chatId = listOf(myId, alienUid).sorted().joinToString("_")
+                                    navController.navigate(Screen.ChatRoom.createRoute(chatId, alienUid))
                                 }
                             } else {
                                 showCardSection = true
@@ -263,8 +266,8 @@ fun FirstScreenUserView(
                             profile = alienProfile,
                             onCellTap = { cell ->
                                 // Переход в RoadMap пользователя
-                                val catIdx = if (selectedTab == 0) 0 else selectedTab - 1
-                                navController.navigate(Screen.RoadMapsUserView.createRoute(catIdx))
+                                // Job(0)→0, Hobby(2)→2
+                                navController.navigate(Screen.RoadMapsUserView.createRoute(selectedTab))
                             }
                         )
                     }
@@ -284,20 +287,6 @@ fun FirstScreenUserView(
                             },
                             profileViewModel = profileViewModel,
                             alienUid = alienUid
-                        )
-                    }
-                }
-
-                // ═══ 6. Chat Button ═══
-                if (showCardSection || showCountrySection) {
-                    item {
-                        WriteMessageButton(
-                            onClick = {
-                                showCardSection = false
-                                showCountrySection = false
-                                navController.navigate("chats?userId=$alienUid")
-                            },
-                            appColors = appColors
                         )
                     }
                 }
@@ -762,12 +751,12 @@ private fun AlienTabButton(
             icon,
             contentDescription = null,
             modifier = Modifier.size(25.dp),
-            tint = if (isSelected) appColors.btnBigBackG else Color.Gray
+            tint = if (isSelected) appColors.btnBigBackG else Color.Black
         )
         Text(
             label,
             fontSize = 12.sp,
-            color = if (isSelected) appColors.btnBigBackG else Color.Gray
+            color = if (isSelected) appColors.btnBigBackG else Color.Black
         )
     }
 }
@@ -853,12 +842,7 @@ private fun AlienBigCardView(
                 .fillMaxWidth()
                 .height(160.dp)
                 .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            cellColor.copy(alpha = opacity),
-                            Color.Black.copy(alpha = 0.5f)
-                        )
-                    ),
+                    cellColor.copy(alpha = opacity),
                     RoundedCornerShape(24.dp)
                 )
         ) {
@@ -869,18 +853,19 @@ private fun AlienBigCardView(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = appColors.bigCardJobForeTopG,
-                maxLines = 3
+                maxLines = 2
             )
 
-            // Описание
+            // Описание — сразу под заголовком, широкая, мелкий шрифт
             if (cell.description.isNotEmpty()) {
                 Text(
                     cell.description,
-                    modifier = Modifier.padding(start = 6.dp, top = 36.dp, end = 6.dp),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.Black,
-                    maxLines = 5
+                    modifier = Modifier.padding(start = 4.dp, top = 52.dp, end = 4.dp),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = appColors.bigCardJobForeDownG,
+                    maxLines = 5,
+                    lineHeight = 14.sp
                 )
             }
 
@@ -888,7 +873,7 @@ private fun AlienBigCardView(
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 8.dp, bottom = 4.dp),
+                    .padding(end = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Трофей
@@ -914,7 +899,7 @@ private fun AlienBigCardView(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 // Цель
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -932,24 +917,13 @@ private fun AlienBigCardView(
                     ) {
                         Text(
                             "${cell.numbGoal}",
-                            fontSize = 15.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             color = appColors.bigCardJobIconText
                         )
                     }
                 }
             }
-
-            // Стрелка вправо (аналог iOS chevron)
-            /* Icon(
-                Icons.Default.ChevronRight,
-                contentDescription = null,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(20.dp)
-                    .padding(end = 4.dp),
-                tint = Color.White.copy(alpha = 0.7f)
-            ) */
         }
     }
 }
@@ -1096,38 +1070,7 @@ private fun AlienCountryCard(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// 7. WriteMessageButton — кнопка "Написать сообщение"
-// ═══════════════════════════════════════════════════════════════════════════════
-
-@Composable
-private fun WriteMessageButton(
-    onClick: () -> Unit,
-    appColors: AppColorScheme
-) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .height(52.dp),
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = appColors.btnBigBackG,
-            contentColor = appColors.btnBigForeG
-        )
-    ) {
-        Icon(
-            Icons.AutoMirrored.Filled.Send,
-            contentDescription = null,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text("Написать сообщение", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// 8. AlienBottomTabBar — аналог iOS нижнего тап-бара (я/чаты/поиск/настройки)
+// 7. AlienBottomTabBar — аналог iOS нижнего тап-бара (я/чаты/поиск/настройки)
 // ═══════════════════════════════════════════════════════════════════════════════
 
 @Composable
@@ -1138,77 +1081,120 @@ private fun AlienBottomTabBar(
     onSettingsClick: () -> Unit,
     appColors: AppColorScheme
 ) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(80.dp),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-        color = appColors.barFont,
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
+        // ─── TabBar2 фон: blur(3) + roundedRect(30) + stroke + shadow (аналог iOS TapBar2) ───
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .width(screenWidth - 20.dp)
+                .height(70.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = RoundedCornerShape(30.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.2f),
+                    spotColor = Color.Black.copy(alpha = 0.2f)
+                )
         ) {
-            // 1. Я (мой профиль)
-            AlienTabBarButton(
-                icon = Icons.Default.Person,
-                label = "я",
-                onClick = onMyProfileClick,
-                appColors = appColors
+            // Blur-фон
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(appColors.barFont)
+                    .blur(radius = 3.dp)
             )
+            // Stroke overlay
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.3f),
+                                Color.White.copy(alpha = 0.1f)
+                            )
+                        )
+                    )
+            )
+            // ─── Row с 4 кнопками ───
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // 1. Я (мой профиль)
+                AlienInnerTabBarItem(
+                    icon = Icons.Default.Person,
+                    label = "я",
+                    onClick = onMyProfileClick,
+                    appColors = appColors
+                )
 
-            // 2. Чаты
-            AlienTabBarButton(
-                icon = Icons.Default.Chat,
-                label = "Чаты",
-                onClick = onChatsClick,
-                appColors = appColors
-            )
+                // 2. Чаты
+                AlienInnerTabBarItem(
+                    icon = Icons.Default.FormatListBulleted,
+                    label = "чаты",
+                    onClick = onChatsClick,
+                    appColors = appColors
+                )
 
-            // 3. Поиск
-            AlienTabBarButton(
-                icon = Icons.Default.Search,
-                label = "поиск",
-                onClick = onSearchClick,
-                appColors = appColors
-            )
+                // 3. Поиск
+                AlienInnerTabBarItem(
+                    icon = Icons.Default.Search,
+                    label = "поиск",
+                    onClick = onSearchClick,
+                    appColors = appColors
+                )
 
-            // 4. Настройки
-            AlienTabBarButton(
-                icon = Icons.Default.Settings,
-                label = "Настройки",
-                onClick = onSettingsClick,
-                appColors = appColors
-            )
+                // 4. Настройки
+                AlienInnerTabBarItem(
+                    icon = Icons.Default.Settings,
+                    label = "Настройки",
+                    onClick = onSettingsClick,
+                    appColors = appColors
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AlienTabBarButton(
+private fun RowScope.AlienInnerTabBarItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
     appColors: AppColorScheme
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
         modifier = Modifier
-            .clickable { onClick() }
-            .padding(8.dp)
+            .weight(1f)
+            .offset(y = (-7).dp),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(25.dp),
-            tint = appColors.barIconForeG
-        )
-        Text(label, fontSize = 12.sp, color = appColors.barIconForeG)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.clickable(onClick = onClick)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(25.dp),
+                tint = appColors.barIconForeG
+            )
+            if (label.isNotEmpty()) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    color = appColors.barText,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
     }
 }
 
