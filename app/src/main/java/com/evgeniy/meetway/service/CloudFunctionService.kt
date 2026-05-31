@@ -1472,6 +1472,7 @@ object CloudFunctionService {
                         }
                     }
                 }
+                is JSONObject -> parseJsonObjectToMap(v)
                 else -> v.toString()
             }
         }
