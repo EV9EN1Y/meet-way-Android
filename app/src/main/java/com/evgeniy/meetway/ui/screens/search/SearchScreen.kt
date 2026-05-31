@@ -89,14 +89,42 @@ fun SearchScreen(navController: NavController) {
     var isError by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // ─── Основной ScrollView с 11 полями (iOS: ScrollView + VStack) ───
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(top = 15.dp) // iOS: .padding(.top, 15)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // ─── Фиксированная кнопка "Назад" (всегда наверху) ───
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = { navController.popBackStack() }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Назад",
+                        tint = appColors.btnTopBackScreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(
+                        text = "Назад",
+                        fontSize = 17.sp,
+                        color = appColors.btnTopBackScreen
+                    )
+                }
+            }
+
+            // ─── Скролл с полями (только это скроллится) ───
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(10.dp) // iOS: VStack default spacing
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
             // ▸ Поле 1: Страна проживания ──────────────────────────────────
             SearchFieldRow(
@@ -332,6 +360,7 @@ fun SearchScreen(navController: NavController) {
 
             Spacer(modifier = Modifier.height(40.dp))
         }
+    }
 
         // ─── Loading overlay (iOS: if isLoading { LoadingOverlay2() }) ───
         if (isLoading) {
@@ -367,38 +396,6 @@ fun SearchScreen(navController: NavController) {
             }
         }
 
-        // ─── Кастомная кнопка "Назад" (iOS: .overlay { HStack { Button("Назад") } }) ───
-        Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 0.dp), // iOS: .padding(.top, ) без значения
-                horizontalArrangement = Arrangement.Start
-            ) {
-                TextButton(
-                    onClick = { navController.popBackStack() }, // iOS: router.navigateBack()
-                    modifier = Modifier.padding(top = 0.dp)
-                ) {
-                    // iOS: Image(systemName: "chevron.left") + Text("Назад")
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Назад",
-                        tint = appColors.btnTopBackScreen, // iOS: .foregroundColor(btnTopBackScreen)
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text(
-                        text = "Назад",
-                        fontSize = 17.sp, // iOS: .font(.system(size: 17))
-                        color = appColors.btnTopBackScreen // iOS: .foregroundColor(btnTopBackScreen)
-                    )
-                }
-                Spacer(modifier = Modifier)
-            }
-        }
     }
 }
 
@@ -433,26 +430,24 @@ private fun SearchFieldRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp) // iOS: внешний отступ
             .clickable { onDismissKeyboard() }, // iOS: .onTapGesture (dismiss keyboard)
         verticalAlignment = Alignment.CenterVertically
     ) {
         // iOS: VStack { Text("Метка") }
         Text(
             text = label,
-            fontSize = 14.sp,
+            fontSize = 13.sp, // iOS: .font(.subheadline)
             color = appColors.textBlackForeAll, // iOS: .foregroundColor(textBlackForeAll)
             modifier = Modifier
-                .padding(start = 16.dp) // iOS: .padding(.leading, 16)
-                .widthIn(max = 110.dp)
+                .width(120.dp) // iOS: фиксированная ширина метки
         )
 
-        Spacer(modifier = Modifier.width(16.dp)) // iOS: .padding(.leading, 16)
+        Spacer(modifier = Modifier.width(8.dp)) // iOS: отступ между меткой и полем
 
         // iOS: VStack { TextField }
         Box(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 16.dp) // iOS: .padding(.trailing, 16)
+            modifier = Modifier.weight(1f)
         ) {
             // iOS: TextField с padding(12), background, cornerRadius, foreground, focus overlay, animation
             OutlinedTextField(
