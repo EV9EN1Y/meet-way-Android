@@ -196,84 +196,52 @@ fun RoadMapScreen(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                // iOS: отображаем ячейки категории в сетке
-            // Каждая категория содержит колонки, в каждой колонке — ячейки
+                // iOS: отображаем ячейки категории в сетке 3 колонки
             val hasData = currentCategoryCells.isNotEmpty() &&
                 currentCategoryCells.any { col -> col.any { it.title.isNotEmpty() } }
-            if (hasData) {
+            if (hasData && currentCategoryCells.size >= 2) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // Проходим по всем колонкам категории
-                        for (colIdx in currentCategoryCells.indices) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        for (colIdx in 1 until minOf(4, currentCategoryCells.size)) {
                             val column = currentCategoryCells[colIdx]
-                            if (column.isEmpty()) continue
-
-                            // Заголовок колонки (первая ячейка с identType="header")
-                            val headerCell = column.firstOrNull { it.identType == "header" }
-                            if (headerCell != null && headerCell.title.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = appColors.barFont,
-                                    border = BorderStroke(1.dp, appColors.btnBigEmptyBorder),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = headerCell.title,
-                                        color = appColors.textBlackForeAll,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(12.dp),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-
-                            // Ячейки колонки (кроме заголовка)
-                            val cells = column.filter { it.identType != "header" }
-                            if (cells.isNotEmpty()) {
-                                // Сетка 2 колонки для компактности
-                                val rows = cells.chunked(2)
-                                rows.forEach { rowCells ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowCells.forEach { cell ->
-                                            RoadMapCell(
-                                                cell = cell,
-                                                appColors = appColors,
-                                                cellColors = cellColorMap,
-                                                modifier = Modifier.weight(1f),
-                                                onTap = {
-                                                    val vibrator = context.getSystemService(
-                                                        Context.VIBRATOR_SERVICE
-                                                    ) as? Vibrator
-                                                    vibrator?.vibrate(
-                                                        VibrationEffect.createOneShot(
-                                                            10,
-                                                            VibrationEffect.DEFAULT_AMPLITUDE
-                                                        )
-                                                    )
-                                                    editColumnIndex = colIdx
-                                                    editCellIndex = column.indexOf(cell)
-                                                    editTitle = cell.title
-                                                    editDescription = cell.description
-                                                    editProgress = cell.progress.toFloatOrNull()
-                                                        ?: 50f
-                                                    showEditOverlay = true
-                                                }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                column.forEach { cell ->
+                                    RoadMapCell(
+                                        cell = cell,
+                                        appColors = appColors,
+                                        cellColors = cellColorMap,
+                                        onTap = {
+                                            val vibrator = context.getSystemService(
+                                                Context.VIBRATOR_SERVICE
+                                            ) as? Vibrator
+                                            vibrator?.vibrate(
+                                                VibrationEffect.createOneShot(
+                                                    10,
+                                                    VibrationEffect.DEFAULT_AMPLITUDE
+                                                )
                                             )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                            editColumnIndex = colIdx
+                                            editCellIndex = column.indexOf(cell)
+                                            editTitle = cell.title
+                                            editDescription = cell.description
+                                            editProgress = cell.progress.toFloatOrNull()
+                                                ?: 50f
+                                            showEditOverlay = true
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
                                 }
                             }
                         }
@@ -312,39 +280,38 @@ fun RoadMapScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 for (colBtnIdx in 1..3) {
-                    if (colBtnIdx < currentCategoryCells.size) {
-                        IconButton(
-                            onClick = {
-                                val updated = currentCategoryCells.toMutableList()
-                                val col = updated[colBtnIdx].toMutableList()
-                                col.add(
-                                    GoalCell(
-                                        title = "step",
-                                        description = "описание",
-                                        progress = "90",
-                                        color = "blue",
-                                        opacity = "1",
-                                        url = "q",
-                                        url2 = "w",
-                                        imd = UUID.randomUUID().toString(),
-                                        numbWin = 0,
-                                        numbGoal = 0,
-                                        identType = ""
-                                    )
+                    IconButton(
+                        onClick = {
+                            val updated = currentCategoryCells.toMutableList()
+                            val col = updated.getOrElse(colBtnIdx) { mutableListOf() }.toMutableList()
+                            col.add(
+                                GoalCell(
+                                    title = "step",
+                                    description = "описание",
+                                    progress = "90",
+                                    color = "blue",
+                                    opacity = "1",
+                                    url = "q",
+                                    url2 = "w",
+                                    imd = UUID.randomUUID().toString(),
+                                    numbWin = 0,
+                                    numbGoal = 0,
+                                    identType = ""
                                 )
-                                updated[colBtnIdx] = col
-                                currentCategoryCells = updated
-                            }
-                        ) {
-                            Icon(
-                                Icons.Default.AddCircleOutline,
-                                contentDescription = "Добавить",
-                                tint = Color.Black,
-                                modifier = Modifier.size(36.dp)
                             )
+                            while (updated.size <= colBtnIdx) {
+                                updated.add(mutableListOf())
+                            }
+                            updated[colBtnIdx] = col
+                            currentCategoryCells = updated
                         }
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
+                    ) {
+                        Icon(
+                            Icons.Default.AddCircleOutline,
+                            contentDescription = "Добавить в колонку $colBtnIdx",
+                            tint = Color.Black,
+                            modifier = Modifier.size(36.dp)
+                        )
                     }
                 }
             }
@@ -787,13 +754,11 @@ private fun RoadMapCell(
     val progress = cell.progress.toFloatOrNull() ?: 0f
     val isComplete = progress >= 95f
     val cellColor = cellColors[cell.color] ?: cellColors["cyan"] ?: Color(0xFF00BCD4)
-    val cellWidth = 140.dp
-    val cellHeight = 140.dp
-
     Card(
         modifier = modifier
-            .width(cellWidth)
-            .height(cellHeight)
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .height(140.dp)
             .padding(vertical = 5.dp)
             .clickable { onTap() },
         shape = RoundedCornerShape(20.dp),
