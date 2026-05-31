@@ -1522,6 +1522,7 @@ fun ChatsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .background(Color(0xFFF5F5F5))
+                .imePadding()
         ) {
             // ─── Recording Indicator (iOS: isRecordingAudio) ──────
             if (isRecordingAudio) {
