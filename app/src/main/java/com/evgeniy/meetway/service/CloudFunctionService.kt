@@ -43,6 +43,9 @@ object CloudFunctionService {
     private const val JWT_CACHE_DURATION_MS = 7200_000L // 2 часа (как в iOS)
     private const val MAX_RETRIES = 5  // как в iOS executeWithRetry
 
+    /** Callback: вызывается когда JWT невалиден — нужно перелогиниться */
+    var onJwtInvalid: (() -> Unit)? = null
+
     private val gson = Gson()
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -160,6 +163,8 @@ object CloudFunctionService {
                     
                     Log.w(TAG, "🔥 Все $MAX_RETRIES попыток исчерпаны — требуется перелогин")
                     clearJwtCache()
+                    SecureStorage.clearJwt()
+                    onJwtInvalid?.invoke()
                     return@withContext Result.failure(Exception("JWT_INVALID"))
                 }
 
@@ -555,7 +560,8 @@ object CloudFunctionService {
     suspend fun searchUsers(
         keywords: List<String>,
         limit: Int = 15,
-        offset: Int = 0
+        offset: Int = 0,
+        myKeys: List<String> = emptyList()
     ): Result<List<SearchUserResult>> {
         Log.i(TAG, "=== searchUsers ===")
         Log.i(TAG, "📤 Параметры: keywords=" + keywords.joinToString(", ") + ", limit=" + limit + ", offset=" + offset)
@@ -572,21 +578,61 @@ object CloudFunctionService {
             val arr = json.optJSONArray("users") ?: return@callFunction emptyList()
             (0 until arr.length()).mapNotNull { i ->
                 val u = arr.optJSONObject(i) ?: return@mapNotNull null
+                // 🐛 DEBUG: все ключи сервера для каждого пользователя
+                val rawKeys = u.names()?.let { names ->
+                    (0 until names.length()).map { names.optString(it) }.joinToString(", ")
+                } ?: "(none)"
+                Log.i(TAG, "🔍 RAW user #$i keys: $rawKeys")
+                val countRaw = u.optInt("countRelevantToMyKeys", Int.MIN_VALUE)
+                Log.i(TAG, "  → countRelevantToMyKeys raw value: $countRaw (found=${u.has("countRelevantToMyKeys")})")
+                Log.i(TAG, "  → search_keywords: ${u.optString("search_keywords", "(empty)")}")
+                
+                // Парсим profile_info (JSON строка) для получения деталей профиля
+                val profileStr = u.optString("profile_info", "")
+                val profileObj = try {
+                    org.json.JSONObject(profileStr)
+                } catch (e: Exception) {
+                    null
+                }
+                val searchKeywordsStr = u.optString("search_keywords", "").lowercase()
+                // Парсим search_keywords в отдельные слова
+                val userWords = parseSearchKeywords(searchKeywordsStr)
+                
+                // iOS: countCoincidence — intersection моих ключей с ключами юзера
+                val myKeySet = myKeys.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+                val theirKeySet = userWords.toSet()
+                val countIntersection = if (myKeySet.isNotEmpty() && theirKeySet.isNotEmpty()) {
+                    myKeySet.intersect(theirKeySet).size
+                } else 0
+                val countRelevantPercent = if (myKeySet.isNotEmpty()) {
+                    (countIntersection * 100) / myKeySet.size
+                } else 0
+                
                 SearchUserResult(
-                    id = u.optString("id"),
+                    id = u.optString("uid"),
                     name = u.optString("name"),
-                    profession = u.optString("profession"),
+                    profession = profileObj?.optString("profession", "") ?: "",
                     profession2 = u.optString("profession2", ""),
-                    avatarURL = u.optString("avatarURL"),
-                    country = u.optString("country", ""),
-                    language = u.optString("language", ""),
-                    nickName = u.optString("nickName", ""),
-                    rating = u.optString("rating", "0"),
+                    avatarURL = profileObj?.optString("avatar", "") ?: "",
+                    country = profileObj?.optString("country", "") ?: "",
+                    language = profileObj?.optString("language", "") ?: "",
+                    nickName = profileObj?.optString("nickName", "") ?: "",
+                    rating = profileObj?.optString("rating", "0") ?: "0",
                     ratingAllInfo = parseStringMap(u.optJSONObject("ratingAllInfo")),
-                    countRelevant = u.optInt("countRelevantToMyKeys", 0)
+                    countRelevant = countRelevantPercent,
+                    countRelClear = countIntersection
                 )
             }
         }
+    }
+    
+    /**
+     * Парсит search_keywords строку в список слов (как в iOS processStringToWords).
+     */
+    private fun parseSearchKeywords(input: String): List<String> {
+        return input.split(" ", ",", ".", "!", "?", "(", ")", "-", "+", "/", "\n")
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && it.length > 1 && !it.all { c -> c.isDigit() } }
     }
 
     data class SearchUserResult(
@@ -600,7 +646,8 @@ object CloudFunctionService {
         val nickName: String = "",
         val rating: String = "0",
         val ratingAllInfo: Map<String, String> = emptyMap(),
-        val countRelevant: Int = 0
+        val countRelevant: Int = 0,
+        val countRelClear: Int = 0
     )
 
     // ════════════════════════════════════════════════════════════

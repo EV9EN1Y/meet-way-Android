@@ -12,6 +12,10 @@ import android.graphics.Bitmap
  * ⚠️ Thread-safe: синхронизированный доступ для избежания ConcurrentModificationException.
  */
 object SearchDataHolder {
+    /** ID выбранного пользователя для перехода в FirstScreenUserView */
+    var selectedUserId: String = ""
+    /** МОИ ключевые слова для расчёта совместимости (iOS: viewModel.keysSearch) */
+    var mySearchKeys: List<String> = emptyList()
     private val lock = Any()
 
     private val _searchResults = mutableListOf<CloudFunctionService.SearchUserResult>()
@@ -49,5 +53,7 @@ object SearchDataHolder {
             _keysSearch.clear()
             _loadedImagesAvatarSearch.clear()
         }
+        selectedUserId = ""
+        mySearchKeys = emptyList()
     }
 }

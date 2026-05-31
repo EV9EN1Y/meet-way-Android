@@ -127,8 +127,15 @@ fun FirstScreenUserView(
 
     // Загрузка данных
     LaunchedEffect(alienUid) {
-        if (alienUid.isNotEmpty()) {
-            profileViewModel.loadAlienUserData(alienUid)
+        var targetUid = alienUid
+        if (targetUid.isEmpty()) {
+            targetUid = com.evgeniy.meetway.ui.screens.search.SearchDataHolder.selectedUserId
+            if (targetUid.isNotEmpty()) {
+                profileViewModel.setAlienUid(targetUid)
+            }
+        }
+        if (targetUid.isNotEmpty()) {
+            profileViewModel.loadAlienUserData(targetUid)
         }
     }
 

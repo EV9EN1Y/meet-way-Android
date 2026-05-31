@@ -285,7 +285,10 @@ fun SearchScreen(navController: NavController) {
                         SearchDataHolder.setKeys(filteredTerms)
 
                         // iOS: viewModel.getUserData(keySearch: searchTerms) { router.navigateTo(.LisAfterSearch) }
-                        val result = CloudFunctionService.searchUsers(keywords = filteredTerms)
+                        val result = CloudFunctionService.searchUsers(
+                            keywords = filteredTerms,
+                            myKeys = SearchDataHolder.mySearchKeys
+                        )
                         result.onSuccess { users ->
                             SearchDataHolder.clearResults()
                             SearchDataHolder.addAllResults(users)

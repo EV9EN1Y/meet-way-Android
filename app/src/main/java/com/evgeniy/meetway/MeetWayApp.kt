@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.util.Log
 import com.evgeniy.meetway.data.local.SecureStorage
+import com.evgeniy.meetway.service.CloudFunctionService
 import com.evgeniy.meetway.util.AppConfig
 import com.evgeniy.meetway.util.GRPCInterceptor
 import com.evgeniy.meetway.util.SecurityDetector
@@ -125,6 +126,20 @@ class MeetWayApp : Application() {
         // ── 8. AWS S3 / YANDEX OBJECT STORAGE ──
         // iOS аналог: AAIVAApp.configureAWS()
         configureObjectStorage()
+
+        // ── 9. JWT INVALID HANDLER ──
+        // При 401 от Cloud Functions (JWT неактивен на сервере) — перезапускаем приложение
+        // на экран логина. iOS обрабатывает это через loginWithYandex → UserDefaults очистка.
+        CloudFunctionService.onJwtInvalid = {
+            Log.w(TAG, "🔥 JWT INVALID — принудительный выход")
+            SecureStorage.clearJwt()
+            SecureStorage.clearAll()
+            val intent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            }
+            startActivity(intent)
+        }
+        Log.i(TAG, "✅ Обработчик JWT 401 установлен")
 
         val elapsed = System.currentTimeMillis() - startTime
         Log.i(TAG, "✅ MeetWayApp: Инициализация завершена за ${elapsed}ms")

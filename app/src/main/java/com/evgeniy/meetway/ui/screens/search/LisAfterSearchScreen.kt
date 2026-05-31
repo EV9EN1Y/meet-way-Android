@@ -88,12 +88,17 @@ fun LisAfterSearchScreen(
 
     // ─── Загрузка аватаров при появлении ───
     fun loadAvatar(userId: String, avatarUrl: String) {
-        if (loadedImages.containsKey(userId) || avatarUrl.isEmpty()) return
+        if (loadedImages.containsKey(userId) || avatarUrl.isEmpty() || avatarUrl == "ссылка на фото") return
         scope.launch(Dispatchers.IO) {
             val photoUuid = if (avatarUrl.startsWith("http")) {
                 avatarUrl.substringAfterLast("/").removeSuffix(".jpg")
             } else avatarUrl
-            val result = ObjectStorageService.downloadImage(photoUuid, userId)
+            // Извлекаем yandex_id из URL для S3 ключа (uid не подходит!)
+            // URL: https://storage.yandexcloud.net/baket-ivaaro/users/{yandex_id}/{uuid}.jpg
+            val s3UserId = if (avatarUrl.startsWith("http")) {
+                avatarUrl.substringBeforeLast("/").substringAfterLast("/")
+            } else userId
+            val result = ObjectStorageService.downloadImage(photoUuid, s3UserId)
             result.onSuccess { bitmap ->
                 loadedImages = loadedImages + (userId to bitmap)
             }
@@ -109,7 +114,8 @@ fun LisAfterSearchScreen(
             val result = CloudFunctionService.searchUsers(
                 keywords = keysSearch,
                 limit = 15,
-                offset = offset
+                offset = offset,
+                myKeys = SearchDataHolder.mySearchKeys
             )
             result.onSuccess { users ->
                 SearchDataHolder.addAllResults(users)
@@ -190,10 +196,11 @@ fun LisAfterSearchScreen(
                                 Log.i("LisAfterSearch", "имя пользователя ${user.name}")
                                 Log.i("LisAfterSearch", "id пользователя ${user.id}")
 
-                                // iOS: viewModel.seett(yandex_id:) загружает данные пользователя
-                                // Для Android — переходим напрямую, данные загрузит FirstScreenUserView
+                                // Устанавливаем ID выбранного пользователя
+                                // FirstScreenUserView будет использовать SearchDataHolder.selectedUserId
+                                SearchDataHolder.selectedUserId = user.id
+
                                 navController.navigate("first_screen_user_view") {
-                                    // Сохраняем ID пользователя для загрузки
                                     launchSingleTop = true
                                 }
                                 isLoading = false
@@ -320,11 +327,10 @@ private fun UserSearchResultRow(
 ) {
     // iOS: countRelevantToMyKeys (0-100) — процент совместимости
     val countRelevantToMyKeys = user.countRelevant
-    // iOS: countRelClear — количество совпадений (нет в Android SearchUserResult, вычисляем)
-    val totalKeys = maxOf(keysSearch.size, 1)
-    val countRelClear = if (countRelevantToMyKeys > 0 && totalKeys > 0) {
-        (countRelevantToMyKeys * totalKeys / 100).coerceIn(0, totalKeys)
-    } else 0
+    // iOS: countRelClear — количество совпадающих слов (пересечение моих ключей с чужими)
+    val countRelClear = user.countRelClear
+    // iOS: totalKeys = viewModel.keysSearch.count (сколько всего у МЕНЯ ключей)
+    val totalKeys = maxOf(com.evgeniy.meetway.ui.screens.search.SearchDataHolder.mySearchKeys.size, 1)
 
     Row(
         modifier = Modifier

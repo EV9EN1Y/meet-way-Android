@@ -166,6 +166,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     } else {
                         _userLocales.value = LocatesUser(arrayLocateInfo = LocatesUser.defaultLocations())
                     }
+                    // iOS: после загрузки данных вызываем udateSearchKeys()
+                    udateSearchKeys()
                 }.onFailure { e ->
                     Log.w(TAG, "CloudFunctionService.getUserData failed: ${e.message}")
                     loadFromFirebaseFallback(uid)
@@ -612,7 +614,11 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 )
                 Log.i("ProfileViewModel", "📤 SAVE updateUserProfile: uid=$uid")
                 val profileResult = CloudFunctionService.updateUserProfile(uid, profileInfoDict)
-                profileResult.onSuccess { Log.i("ProfileViewModel", "✅ Профиль обновлён (updateUserProfile)") }
+                profileResult.onSuccess {
+                    Log.i("ProfileViewModel", "✅ Профиль обновлён (updateUserProfile)")
+                    // iOS: после сохранения профиля обновляем ключи поиска
+                    udateSearchKeys()
+                }
                 profileResult.onFailure { e -> Log.e("ProfileViewModel", "❌ Ошибка updateUserProfile: ${e.message}") }
 
                 // ── 2. Обновление ячеек/целей (iOS: updateUserCells) ──
@@ -658,10 +664,72 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // ─── iOS: udateSearchKeys ──
-
+    // ─── iOS: udateSearchKeys — сбор ключей для поиска ──
+    /**
+     * Собирает ключевые слова из профиля, ячеек и локаций, сохраняет на сервер.
+     * iOS: ViewModel.udateSearchKeys() → updateUserDatakeysSearch()
+     */
     fun udateSearchKeys() {
-        saveToServer()
+        Log.i(TAG, "🎖️ udateSearchKeys: сбор ключей для поиска")
+        val keys = mutableSetOf<String>()
+
+        // 1. Ключи из cellAllInfo (названия карточек)
+        for (cat in _cellAllInfo.value) {
+            for (col in cat) {
+                for (cell in col) {
+                    keys.addAll(processStringToWords(cell.title))
+                }
+            }
+        }
+
+        // 2. Ключи из локаций (страны + места)
+        for (loc in _userLocales.value.arrayLocateInfo) {
+            keys.add(loc.country.lowercase())
+            for (place in loc.place) {
+                keys.addAll(processStringToWords(place.place))
+            }
+        }
+
+        // 3. Ключи из профиля
+        val p = _userProfile.value
+        keys.addAll(processStringToWords(p.language))
+        keys.addAll(processStringToWords(p.name))
+        keys.addAll(processStringToWords(p.profession))
+        keys.addAll(processStringToWords(p.country))
+        keys.addAll(processStringToWords(p.statusUser))
+        keys.addAll(processStringToWords(p.nickName))
+        keys.addAll(processStringToWords(p.placeOfResidence))
+        keys.addAll(processStringToWords(p.secondLanguage))
+
+        // Фильтр пустых
+        val finalKeys = keys.filter { it.isNotEmpty() }
+        Log.i(TAG, "📝 Собрано ${finalKeys.size} ключей: $finalKeys")
+
+        // Сохраняем локально для сравнения при поиске (iOS: viewModel.keysSearch)
+        com.evgeniy.meetway.ui.screens.search.SearchDataHolder.mySearchKeys = finalKeys
+
+        // Сохраняем на сервер
+        viewModelScope.launch {
+            val uid = _myUid.value
+            if (uid.isEmpty()) return@launch
+            val result = CloudFunctionService.updateSearchKeys(uid, finalKeys)
+            result.onSuccess {
+                Log.i(TAG, "✅ Ключи поиска обновлены на сервере")
+            }
+            result.onFailure { e ->
+                Log.e(TAG, "❌ Ошибка обновления ключей поиска: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Разбивает строку на слова в нижнем регистре.
+     * iOS: processStringToWords() — trim + lowercase + filter numbers
+     */
+    private fun processStringToWords(input: String): List<String> {
+        return input.split(" ")
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && !it.all { c -> c.isDigit() } }
     }
 
     /** Очистка данных чужого профиля (iOS: сброс alien данных при logout) */
